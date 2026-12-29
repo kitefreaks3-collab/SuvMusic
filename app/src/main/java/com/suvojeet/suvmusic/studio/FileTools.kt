@@ -71,7 +71,7 @@ internal fun FileTools() {
     val copy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { dest ->
         save(dest, null)
     }
-    Heading("Files & cloud", "Choose your own audio, then copy it to a local folder or a cloud drive connected to Android Files.")
+    Heading("Files & cloud", "Select audio to copy it, or a 16-bit stereo PCM WAV to separate the centre, bass, attacks or backing.")
     OutlinedButton(onClick = { input.launch(arrayOf("audio/*")) }, enabled = progress < 0) {
         Text(if (selected == null) "Select audio file" else "Select another file")
     }

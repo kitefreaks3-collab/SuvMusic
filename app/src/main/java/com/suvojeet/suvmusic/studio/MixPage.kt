@@ -4,7 +4,7 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -25,10 +25,14 @@ import com.suvojeet.suvmusic.ui.viewmodel.PlayerViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal class MixEditor {
+internal class MixEditor(start: StudioShortcut = StudioShortcut.MIX) {
     var prompt by mutableStateOf("")
     var friend by mutableStateOf("")
-    var source by mutableStateOf(Source.COLLECTION)
+    var source by mutableStateOf(if (start == StudioShortcut.BLEND) Source.BLEND else Source.FOR_YOU)
+    var favourites by mutableStateOf("")
+    var round by mutableIntStateOf(0)
+    var started = false
+    var lastInput by mutableStateOf<MixRequest?>(null)
     var order by mutableStateOf(Order.RELEVANCE)
     var language by mutableStateOf("")
     var boost by mutableStateOf("")
@@ -37,11 +41,11 @@ internal class MixEditor {
     var expanded by mutableStateOf(false)
     var result by mutableStateOf<Mix?>(null)
     var title by mutableStateOf("Studio mix")
-    var busy by mutableStateOf(false)
 
-    fun request(ai: Boolean) = MixRequest(prompt, source, order, language, boost, omit, count, friend, ai)
+    fun request(ai: Boolean) = MixRequest(prompt, source, order, language, boost, omit, count, friend, ai, favourites, round)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MixPage(vm: PlayerViewModel, mixer: StudioMix, editor: MixEditor,
                      deps: HiltKoinBridgeEntryPoint, prefs: SessionManager) {
@@ -49,10 +53,6 @@ internal fun MixPage(vm: PlayerViewModel, mixer: StudioMix, editor: MixEditor,
     val scope = rememberCoroutineScope()
     val provider by prefs.selectedAiProviderFlow.collectAsStateWithLifecycle(initialValue = "")
     val filters = remember { context.getSharedPreferences("studio_filters", 0) }
-    LaunchedEffect(editor) {
-        editor.boost = filters.getString("boost", "").orEmpty()
-        editor.omit = filters.getString("omit", "").orEmpty()
-    }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!spoken.isNullOrBlank()) {
@@ -65,40 +65,93 @@ internal fun MixPage(vm: PlayerViewModel, mixer: StudioMix, editor: MixEditor,
             }
         }
     }
+    val incognito by prefs.incognitoModeEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    var pending by remember(editor) { mutableStateOf<MixRequest?>(null) }
+    val scroll = rememberScrollState()
+    var showMoods by remember { mutableStateOf(false) }
     fun runMix(ai: Boolean) {
-        if (editor.busy) return
-        val request = editor.request(ai)
-        val queue = vm.playerState.value.queue.ifEmpty { listOfNotNull(vm.playerState.value.currentSong) }
-        scope.launch {
-            editor.busy = true
-            editor.result = null
-            try {
-                editor.result = mixer.make(request, queue)
-                editor.title = request.prompt.trim().take(64).ifBlank { "Studio · ${request.source.label}" }
-            } catch (ex: CancellationException) { throw ex }
-            catch (_: Exception) {
-                context.notice(if (ai) "Check AI settings, key and connection, or use Build mix."
-                    else "Mix unavailable. Check network or media access.")
-            } finally { editor.busy = false }
+        focus.clearFocus()
+        editor.expanded = false
+        showMoods = false
+        editor.round++
+        editor.result = null
+        pending = editor.request(ai)
+    }
+    LaunchedEffect(editor) {
+        if (!editor.started) {
+            editor.started = true
+            editor.boost = filters.getString("boost", "").orEmpty()
+            editor.omit = filters.getString("omit", "").orEmpty()
+            if (!prefs.isIncognitoModeEnabled()) {
+                editor.favourites = filters.getString("artists", "").orEmpty()
+            }
+            // Opening AI Mix is enough to get a preview. No cloud DJ request, autoplay or queue edit.
+            if (editor.source == Source.FOR_YOU && editor.prompt.isEmpty()) runMix(false)
         }
     }
-    ColumnPage {
-        Heading("Build a mix", "My music uses your queue, recent history and local files. Swipe for more sources.")
-        Choices(Source.entries.map { it.label }, editor.source.label) { name ->
-            editor.source = Source.entries.first { it.label == name }
+    LaunchedEffect(pending) {
+        val request = pending ?: return@LaunchedEffect
+        val state = vm.playerState.value
+        val result = try {
+            mixer.make(request, state.queue, state.currentSong)
+        } catch (ex: CancellationException) { throw ex }
+        catch (_: Exception) {
+            Mix(emptyList(), "Unable to build this mix. Check music access or try again.")
         }
-        if (editor.source == Source.DAILY) {
-            Text("Today’s rotation of files already on your phone. Uses favourites and play counts with Best match.", style = MaterialTheme.typography.bodySmall)
+        if (pending == request) {
+            pending = null
+            if (request == editor.request(request.ai)) {
+                editor.lastInput = request.copy(ai = false)
+                editor.result = result
+                editor.title = request.prompt.trim().take(64).ifBlank { "Studio · ${request.source.label}" }
+                scroll.scrollTo(0)
+            }
+        }
+    }
+    val visible = editor.result?.takeIf { editor.lastInput == editor.request(false) }
+    val offline = editor.source == Source.OFFLINE || editor.source == Source.DAILY
+    val cloudReady = provider in setOf("OPENAI", "ANTHROPIC", "GEMINI")
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (editor.source == Source.BLEND) "Blend" else "AI Mix",
+                Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            TextButton(onClick = { showMoods = !showMoods }) { Text("Moods") }
+            TextButton(onClick = { editor.expanded = !editor.expanded }) {
+                Icon(Icons.Default.Tune, null, Modifier.size(18.dp))
+                Text(if (editor.expanded) " Close filters" else " Tune & filter")
+            }
+        }
+        Choices(Source.entries.map { it.label }, editor.source.label) { name ->
+            val source = Source.entries.first { it.label == name }
+            if (source != editor.source) {
+                pending = null
+                editor.source = source
+                editor.result = null
+                editor.expanded = false
+                if (source == Source.DAILY || source == Source.FOR_YOU) runMix(false)
+            }
         }
         if (editor.source == Source.BLEND) {
             OutlinedTextField(editor.friend, { editor.friend = it.take(24000) }, Modifier.fillMaxWidth(),
                 label = { Text("Paste a friend's SuvMix/1 list") }, maxLines = 3)
-            Text("Overlap compares artists. Tracks without a video ID need a local match.",
-                style = MaterialTheme.typography.bodySmall)
+            if (visible == null) {
+                Text("Ask your friend to open a mix and tap Share for Blend. Artist overlap and song matching stay on this phone.",
+                    style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = {
+                    val state = vm.playerState.value
+                    val list = state.queue.ifEmpty { listOfNotNull(state.currentSong) }
+                    if (list.isNotEmpty()) context.share(exchange(list))
+                }) { Text("Share my queue for Blend") }
+            }
+        }
+        if (editor.source == Source.DAILY) {
+            Text("Today's picks from saved music. No new downloads.", style = MaterialTheme.typography.bodySmall)
         }
         OutlinedTextField(editor.prompt, { editor.prompt = it.take(240) }, Modifier.fillMaxWidth(),
             label = { Text("Mood, artist or occasion") }, placeholder = { Text("Padhai ke liye lo-fi") },
-            maxLines = 3, trailingIcon = {
+            maxLines = 2, trailingIcon = {
                 IconButton(onClick = {
                     runCatching { voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -106,22 +159,27 @@ internal fun MixPage(vm: PlayerViewModel, mixer: StudioMix, editor: MixEditor,
                         .onFailure { context.notice("No voice input app. Type a request instead.") }
                 }) { Icon(Icons.Default.Mic, "Speak a request or playback command") }
             })
-        Choices(listOf("Focus", "Gym", "Rainy night", "Road trip", "Romantic", "Retro", "Wedding", "Bhajan"), editor.prompt) {
-            editor.prompt = if (editor.prompt == it) "" else it
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { editor.expanded = !editor.expanded }) {
-                Icon(Icons.Default.Tune, null)
-                Text(if (editor.expanded) " Hide filters" else " Tune & filter")
+        if (showMoods || (visible == null && pending == null && editor.source != Source.BLEND) || visible?.songs?.isEmpty() == true) {
+            Choices(listOf("Road trip", "Focus", "Gym", "Rainy night", "Romantic", "Retro", "Wedding", "Bhajan"), editor.prompt) {
+                editor.prompt = if (editor.prompt == it) "" else it
             }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = {
-                editor.prompt = ""; editor.omit = ""; editor.boost = ""; editor.language = ""
-                editor.order = Order.RELEVANCE; editor.count = 15
-                filters.edit().clear().apply()
-            }) { Text("Reset filters") }
         }
         if (editor.expanded) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Your preferences", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = {
+                    editor.prompt = ""; editor.omit = ""; editor.boost = ""; editor.language = ""
+                    editor.order = Order.RELEVANCE; editor.count = 15
+                    filters.edit().remove("omit").remove("boost").apply()
+                }) { Text("Reset filters") }
+            }
+            if (!incognito) {
+                OutlinedTextField(editor.favourites, {
+                    editor.favourites = it.take(240)
+                    filters.edit().putString("artists", editor.favourites).apply()
+                }, Modifier.fillMaxWidth(), label = { Text("Favourite artists, comma separated") },
+                    supportingText = { Text("Boosts matching artists on this phone. Clear this field to forget them.") })
+            }
             Heading("Boost a genre", "Boost and exclusions also tune new radio and autoplay suggestions on this phone.")
             Choices(listOf("") + GenreTaxonomy.GENRES.toList(), editor.boost, "None") {
                 editor.boost = it
@@ -141,21 +199,37 @@ internal fun MixPage(vm: PlayerViewModel, mixer: StudioMix, editor: MixEditor,
             }
             Choices(listOf("5", "10", "15", "25", "50"), editor.count.toString()) { editor.count = it.toInt() }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { runMix(false) }, enabled = !editor.busy, modifier = Modifier.weight(1f)) { Text("Build mix") }
-            OutlinedButton(onClick = {
-                if (provider == "CHAT_PROXY" || provider.isBlank()) {
-                    context.notice("Select OpenAI, Gemini or Anthropic in AI settings first.")
-                } else runMix(true)
-            }, enabled = !editor.busy && editor.prompt.isNotBlank(), modifier = Modifier.weight(1f)) { Text("AI DJ") }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { runMix(false) }, enabled = pending == null || editor.request(pending?.ai == true) != pending) {
+                Text(when {
+                    editor.source == Source.BLEND -> "Build Blend"
+                    visible != null && visible.songs.isEmpty() -> "Try again"
+                    visible != null && editor.source == Source.FOR_YOU -> "Refresh mix"
+                    else -> "Build mix"
+                })
+            }
+            if (!offline) OutlinedButton(onClick = { runMix(true) },
+                enabled = pending == null && editor.prompt.isNotBlank() && cloudReady) { Text("AI DJ") }
+            if (pending != null) TextButton({ pending = null }) { Text("Cancel") }
         }
-        Text(if (provider == "CHAT_PROXY" || provider.isBlank()) "AI DJ requires a direct provider and your key in AI settings. Build mix works without it."
-            else "AI DJ sends only this prompt to $provider. Your provider may charge for requests.",
-            style = MaterialTheme.typography.bodySmall)
-        if (editor.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        editor.result?.let { mix ->
+        if (pending != null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(if (pending?.ai == true) "Planning with your DJ…" else "Finding your picks…",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        if (visible == null || editor.expanded || visible.songs.isEmpty()) {
+            if (!offline) Text(if (cloudReady) "AI DJ sends only the typed or spoken prompt to $provider. Provider fees may apply."
+                else "AI Mix works without a key. For optional AI DJ, set a provider and key in Sound Tuner.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        visible?.let { mix ->
             HorizontalDivider()
-            Heading("Your mix", mix.summary)
+            Heading(if (editor.source == Source.BLEND) "Your Blend" else "Your mix", mix.summary)
+            if (mix.songs.isEmpty() && editor.source == Source.COLLECTION && editor.prompt.isNotBlank()) {
+                OutlinedButton(onClick = { editor.source = Source.DISCOVER; runMix(false) }) {
+                    Text("Search online for this mood")
+                }
+            }
             if (mix.intro.isNotBlank()) Text(mix.intro, style = MaterialTheme.typography.bodyMedium)
             if (mix.songs.isNotEmpty()) {
                 fun play(index: Int) {
@@ -167,7 +241,7 @@ internal fun MixPage(vm: PlayerViewModel, mixer: StudioMix, editor: MixEditor,
                     deps.musicPlayer().prepareStudioIntro(song.id, if (index == 0) mix.intro else "")
                     vm.playSong(song, mix.songs, index)
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { play(0) }) { Text(if (mix.intro.isBlank()) "Play mix" else "Play with intro") }
                     OutlinedButton(onClick = { vm.addToQueue(mix.songs); context.notice("Sent to queue") }) { Text("Add to queue") }
                     OutlinedButton(onClick = { context.share(exchange(mix.songs)) }) { Text("Share for Blend") }
@@ -195,6 +269,9 @@ internal fun MixPage(vm: PlayerViewModel, mixer: StudioMix, editor: MixEditor,
                             Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(track.artist, style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            mix.reasons[track.id]?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
                         }
                         IconButton(onClick = {
                             editor.result = mix.copy(songs = mix.songs.filterIndexed { n, _ -> n != i }, summary = "Edited · ${mix.songs.size - 1} tracks")

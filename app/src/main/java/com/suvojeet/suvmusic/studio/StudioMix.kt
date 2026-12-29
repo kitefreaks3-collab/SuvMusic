@@ -4,25 +4,33 @@ import com.suvojeet.suvmusic.core.model.Playlist
 import com.suvojeet.suvmusic.core.model.Song
 import com.suvojeet.suvmusic.core.model.SongSource
 import com.suvojeet.suvmusic.di.HiltKoinBridgeEntryPoint
-import com.suvojeet.suvmusic.recommendation.GenreTaxonomy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
 internal enum class Source(val label: String) {
-    COLLECTION("My music"), OFFLINE("Offline"), DISCOVER("Search"), BLEND("Blend"), DAILY("Daily offline")
+    FOR_YOU("For you"), BLEND("Blend"), DISCOVER("Search"),
+    COLLECTION("My music"), OFFLINE("Offline"), DAILY("Daily offline")
 }
 internal enum class Order(val label: String) {
     RELEVANCE("Best match"), MOST("Most played"), LEAST("Least played"), RECENT("Recent")
 }
 internal data class MixRequest(
     val prompt: String, val source: Source, val order: Order, val language: String,
-    val boost: String, val omit: String, val count: Int, val friend: String, val ai: Boolean
+    val boost: String, val omit: String, val count: Int, val friend: String, val ai: Boolean,
+    val favourites: String = "", val round: Int = 0
 )
-internal data class Mix(val songs: List<Song>, val summary: String, val intro: String = "")
+internal data class Mix(
+    val songs: List<Song>, val summary: String, val intro: String = "",
+    val reasons: Map<String, String> = emptyMap()
+)
 
-private val Song.identity get() = MixRules.key(artist) + "|" + MixRules.key(title)
 private val Song.publicId get() = if (source in setOf(SongSource.YOUTUBE, SongSource.YOUTUBE_MUSIC)
     || originalSource in setOf(SongSource.YOUTUBE, SongSource.YOUTUBE_MUSIC)) id else ""
 
@@ -47,86 +55,82 @@ internal class StudioMix(private val deps: HiltKoinBridgeEntryPoint) {
         )
     }
 
-    suspend fun make(request: MixRequest, queue: List<Song>): Mix = withContext(Dispatchers.IO) {
+    suspend fun make(request: MixRequest, queue: List<Song>, current: Song?): Mix = withContext(Dispatchers.IO) {
         val sessions = deps.sessionManager()
-        val history = if (sessions.isIncognitoModeEnabled()) emptyList()
+        val privateMode = sessions.isIncognitoModeEnabled()
+        val history = if (privateMode) emptyList()
             else deps.listeningHistoryRepository().getRecentlyPlayed(500).first()
-        val byId = history.associateBy { it.songId }
+        val blocks = deps.dislikedItemDao()
+        val library = MixLibrary(
+            history, blocks.getAllDislikedSongIds().toSet(), blocks.getAllDislikedArtistNames().toSet(),
+            if (privateMode) emptySet() else sessions.getPreferredLanguages(), current, privateMode
+        )
+        val source = request.source
+        val offline = source == Source.OFFLINE || source == Source.DAILY
         val downloads = deps.downloadRepository().downloadedSongs.value
-        val local = if (request.source == Source.DISCOVER) emptyList() else try {
+        val local = if (source == Source.DISCOVER) emptyList() else try {
             deps.localAudioRepository().getAllLocalSongs()
         } catch (_: SecurityException) { emptyList() }
+        val onDevice = downloads + local
         val played = history.mapNotNull {
             val type = SongSource.entries.find { s -> s.name == it.source } ?: return@mapNotNull null
             if (type == SongSource.LOCAL || type == SongSource.DOWNLOADED) return@mapNotNull null
             Song(it.songId, it.songTitle, it.artist, it.album, it.duration, it.thumbnailUrl, type)
         }
-        val collection = (downloads + local + queue + played).distinctBy { it.id }
-        val plan = if (request.ai) DjPlan.generate(request.prompt, sessions) else null
-        val query = plan?.terms ?: request.prompt
-        val isOnline = request.source == Source.DISCOVER
-        val candidates = when (request.source) {
-            Source.OFFLINE, Source.DAILY -> downloads + local
-            Source.DISCOVER -> {
-                val terms = listOf(request.language, request.boost, query).joinToString(" ").trim()
-                if (terms.isEmpty()) return@withContext Mix(emptyList(), "Enter a mood, genre or artist to search.")
-                deps.youTubeRepository().search(terms)
+        val online = !offline && deps.youTubeRepository().isOnline()
+        val collection = if (offline || !online) onDevice else
+            (onDevice + listOfNotNull(current) + queue + played).distinctBy { it.id }
+        val wantDj = request.ai && !offline && request.prompt.isNotBlank()
+        val plan = if (wantDj && online) optionalCall { DjPlan.generate(request.prompt, sessions) } else null
+        val query = plan?.terms ?: request.prompt.trim()
+        val search = listOf(request.language, request.boost, query).filter { it.isNotBlank() }.joinToString(" ")
+        val useSearch = source == Source.DISCOVER || (source == Source.FOR_YOU && !privateMode)
+        val catalogue = when {
+            !online || !useSearch -> Catalogue()
+            search.isNotBlank() -> searchCatalogue(search, request.prompt.trim()) {
+                deps.youTubeRepository().searchOrNull(it)
             }
-            else -> collection
-        }
-        val rules = MixRules.Query(query, request.omit)
-        val boost = MixRules.key(request.boost)
-        val daily = request.source == Source.DAILY
-        val seed = java.time.LocalDate.now().toEpochDay()
-        val library = candidates.asSequence().filter { it.id.isNotBlank() && !it.isMembersOnly }
-            .distinctBy { it.identity }
-            .mapNotNull { song ->
-                val tags = "${song.artist} ${song.title} ${song.album}"
-                val genre = if (boost.isEmpty() && request.omit.isBlank()) "" else
-                    GenreTaxonomy.topGenres(GenreTaxonomy.inferGenreVector(song.title, song.artist))
-                        .joinToString(" ") { it.first }
-                val text = "$tags $genre"
-                val rank = rules.score(text)
-                if (rank < 0 || (!isOnline && rank == 0)) return@mapNotNull null
-                if (!isOnline && !languageMatches(tags, request.language)) return@mapNotNull null
-                val bonus = if (boost.isNotEmpty() && " $boost " in " ${MixRules.key(text)} ") 50 else 0
-                val stats = byId[song.id]
-                val priority = when (request.order) {
-                    Order.MOST -> stats?.playCount?.toLong() ?: 0L
-                    Order.LEAST -> -(stats?.playCount?.toLong() ?: 0L)
-                    Order.RECENT -> stats?.lastPlayed ?: 0L
-                    Order.RELEVANCE -> if (!daily) (rank + bonus).toLong() else {
-                        // Deterministic within a day. Mix favourites and rediscoveries.
-                        val roll = kotlin.random.Random(seed xor song.id.hashCode().toLong()).nextInt(100)
-                        val affinity = (stats?.playCount ?: 0).coerceIn(0, 10) * 2 +
-                            (if (stats?.isLiked == true) 20 else 0)
-                        (roll + affinity + bonus + rank).toLong()
+            source == Source.FOR_YOU -> {
+                // Only an already public, currently playing seed goes to the catalogue.
+                // Never upload a local path, history row, friend list or favourite artist list.
+                val related = optionalCall {
+                    when {
+                        current == null -> emptyList()
+                        MixRules.validVideoId(current.publicId) -> deps.youTubeRepository().getRelatedSongs(current.id)
+                        current.source == SongSource.REMOTE -> deps.remoteAudioRepository().getRelatedSongs(current.id)
+                        else -> emptyList()
                     }
-                }
-                song to priority
-            }.sortedByDescending { it.second }.take(request.count).map { it.first }.toList()
-        if (request.source == Source.BLEND) {
-            val rows = MixRules.parse(request.friend)
-            if (rows.isEmpty()) return@withContext Mix(emptyList(), "Paste a SuvMix/1 list from a friend.")
-            val available = collection.associateBy { it.identity }
-            val friends = rows.mapNotNull { (artist, title, id) ->
-                available[MixRules.key(artist) + "|" + MixRules.key(title)]
-                    ?: if (id == "-") null else Song.fromYouTube(id, title, artist, "", 0L, null)
-            }.filter { rules.score("${it.artist} ${it.title} ${it.album}") >= 0 && languageMatches("${it.artist} ${it.title} ${it.album}", request.language) }
-            val match = MixRules.match(library.map { it.artist }, rows.map { it[0] })
-            val songs = (friends + library).associateBy { it.identity }
-            val merged = MixRules.blend(library.map { it.identity }, friends.map { it.identity }, request.count)
-            return@withContext Mix(merged.mapNotNull { songs[it] },
-                "$match% artist overlap · ${friends.size} of ${rows.size} friend tracks usable")
+                }.orEmpty()
+                Catalogue(related)
+            }
+            else -> return@withContext Mix(emptyList(), "Enter a mood, genre or artist to search.")
         }
-        val label = when {
-            library.isEmpty() && isOnline -> "No results. Check the connection or change the search."
-            library.isEmpty() -> "No matches. Clear filters or add tracks to your queue or downloads."
-            else -> "${library.size} tracks · ${request.source.label}" +
-                if (plan != null) " · ${plan.terms}" else ""
-        }
-        Mix(library, label, plan?.intro.orEmpty())
+        currentCoroutineContext().ensureActive()
+        val result = assembleMix(request, library, collection, catalogue, online, plan)
+        if (wantDj && plan == null) result.copy(summary =
+            "Cloud DJ unavailable. Used on-device matching. " + result.summary) else result
     }
+}
+
+// Keep cancellation visible when closing Studio or switching tracks.
+private suspend fun <T> optionalCall(block: suspend () -> T): T? = try {
+    withTimeoutOrNull(12_000L) { block() }
+} catch (e: CancellationException) { throw e }
+catch (_: Exception) { null }
+
+internal data class Catalogue(val songs: List<Song> = emptyList(), val failed: Boolean = false)
+
+internal suspend fun searchCatalogue(
+    terms: String, original: String, lookup: suspend (String) -> List<Song>?
+): Catalogue {
+    val first = optionalCall { lookup(terms) }
+    if (!first.isNullOrEmpty()) return Catalogue(first)
+    // Retry only once. Remove optional AI expansion if it returned no matches.
+    val fallback = if (original.isNotBlank() && !terms.endsWith(original, ignoreCase = true))
+        original else "$terms songs"
+    if (first == null) delay(350)
+    val second = optionalCall { lookup(if (first == null) terms else fallback) }
+    return Catalogue(second.orEmpty(), second == null)
 }
 
 // Published titles rarely contain a language tag. Never claim audio-language detection.

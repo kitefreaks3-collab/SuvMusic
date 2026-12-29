@@ -69,7 +69,7 @@ internal fun StudioDialog(
     val deps = remember { bridge(context.applicationContext) }
     val state by vm.playbackInfo.collectAsStateWithLifecycle()
     val mixer = remember { StudioMix(deps) }
-    val mixState = remember(start) { MixEditor().apply { if (start == StudioShortcut.BLEND) source = Source.BLEND } }
+    val mixState = remember(start) { MixEditor(start) }
     StudioShell(song, state.isPlaying, vm::togglePlayPause, vm::seekToNext, close, openRoom, start.tab) { tab ->
         when (tab) {
             0 -> MixPage(vm, mixer, mixState, deps, settings)
