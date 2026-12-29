@@ -18,7 +18,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.suvojeet.suvmusic.core.model.Song
-import com.suvojeet.suvmusic.ui.viewmodel.PlayerViewModel
+import com.suvojeet.suvmusic.core.model.PlayerState
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -34,7 +35,9 @@ private fun readNotes(value: String): List<Moment> = runCatching {
 }.getOrDefault(emptyList())
 
 @Composable
-internal fun MomentsPage(vm: PlayerViewModel, song: Song) = key(song.id) {
+internal fun MomentsPage(
+    playerState: StateFlow<PlayerState>, seek: (Long) -> Unit, inRoom: () -> Boolean, song: Song
+) = key(song.id) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("studio_notes", Context.MODE_PRIVATE) }
     val id = "notes:${song.id}"
@@ -53,9 +56,9 @@ internal fun MomentsPage(vm: PlayerViewModel, song: Song) = key(song.id) {
             }.onFailure { context.notice("Choose a PDF with persistent read access") }
         }
     }
-    val second by remember(vm) { vm.playerState.map { it.currentPosition / 1000 }.distinctUntilChanged() }
-        .collectAsStateWithLifecycle(initialValue = vm.playerState.value.currentPosition / 1000)
-    fun now() = vm.playerState.value.currentPosition.coerceAtLeast(0)
+    val second by remember(playerState) { playerState.map { it.currentPosition / 1000 }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(initialValue = playerState.value.currentPosition / 1000)
+    fun now() = playerState.value.currentPosition.coerceAtLeast(0)
     fun store(list: List<Moment>) {
         notes = list.sortedBy { it.ms }
         val rows = JSONArray()
@@ -65,9 +68,9 @@ internal fun MomentsPage(vm: PlayerViewModel, song: Song) = key(song.id) {
     LaunchedEffect(start, end) {
         val a = start ?: return@LaunchedEffect
         val b = end ?: return@LaunchedEffect
-        vm.playerState.collect { p ->
-            if (p.currentSong?.id == song.id && p.isPlaying && p.currentPosition >= b && !vm.listenTogetherManager.isInRoom) {
-                vm.seekTo(a)
+        playerState.collect { p ->
+            if (p.currentSong?.id == song.id && p.isPlaying && p.currentPosition >= b && !inRoom()) {
+                seek(a)
                 kotlinx.coroutines.delay(400)
             }
         }
@@ -75,7 +78,7 @@ internal fun MomentsPage(vm: PlayerViewModel, song: Song) = key(song.id) {
     ColumnPage {
         Heading("Practice loop · ${MixRules.clock(second * 1000)}", "Set two points at least one second apart. Looping ends when you leave Moments.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { start = now(); end = null }, enabled = !vm.listenTogetherManager.isInRoom) {
+            OutlinedButton(onClick = { start = now(); end = null }, enabled = !inRoom()) {
                 Text(start?.let { "A  " + MixRules.clock(it) } ?: "Set A")
             }
             OutlinedButton(onClick = {
@@ -98,7 +101,7 @@ internal fun MomentsPage(vm: PlayerViewModel, song: Song) = key(song.id) {
         }
         notes.forEachIndexed { index, n ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton({ vm.seekTo(n.ms) }) { Text(MixRules.clock(n.ms)) }
+                TextButton({ seek(n.ms) }) { Text(MixRules.clock(n.ms)) }
                 Text(n.body, Modifier.weight(1f))
                 IconButton({ context.share("${MixRules.clock(n.ms)} · ${n.body}\n" + shareText(song,n.ms)) }) {
                     Icon(Icons.Default.Share, "Share note")

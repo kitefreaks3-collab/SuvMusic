@@ -11,7 +11,7 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 internal enum class Source(val label: String) {
-    COLLECTION("My music"), OFFLINE("Offline"), DISCOVER("Search"), BLEND("Blend")
+    COLLECTION("My music"), OFFLINE("Offline"), DISCOVER("Search"), BLEND("Blend"), DAILY("Daily offline")
 }
 internal enum class Order(val label: String) {
     RELEVANCE("Best match"), MOST("Most played"), LEAST("Least played"), RECENT("Recent")
@@ -66,7 +66,7 @@ internal class StudioMix(private val deps: HiltKoinBridgeEntryPoint) {
         val query = plan?.terms ?: request.prompt
         val isOnline = request.source == Source.DISCOVER
         val candidates = when (request.source) {
-            Source.OFFLINE -> downloads + local
+            Source.OFFLINE, Source.DAILY -> downloads + local
             Source.DISCOVER -> {
                 val terms = listOf(request.language, request.boost, query).joinToString(" ").trim()
                 if (terms.isEmpty()) return@withContext Mix(emptyList(), "Enter a mood, genre or artist to search.")
@@ -76,6 +76,8 @@ internal class StudioMix(private val deps: HiltKoinBridgeEntryPoint) {
         }
         val rules = MixRules.Query(query, request.omit)
         val boost = MixRules.key(request.boost)
+        val daily = request.source == Source.DAILY
+        val seed = java.time.LocalDate.now().toEpochDay()
         val library = candidates.asSequence().filter { it.id.isNotBlank() && !it.isMembersOnly }
             .distinctBy { it.identity }
             .mapNotNull { song ->
@@ -93,7 +95,13 @@ internal class StudioMix(private val deps: HiltKoinBridgeEntryPoint) {
                     Order.MOST -> stats?.playCount?.toLong() ?: 0L
                     Order.LEAST -> -(stats?.playCount?.toLong() ?: 0L)
                     Order.RECENT -> stats?.lastPlayed ?: 0L
-                    Order.RELEVANCE -> (rank + bonus).toLong()
+                    Order.RELEVANCE -> if (!daily) (rank + bonus).toLong() else {
+                        // Deterministic within a day. Mix favourites and rediscoveries.
+                        val roll = kotlin.random.Random(seed xor song.id.hashCode().toLong()).nextInt(100)
+                        val affinity = (stats?.playCount ?: 0).coerceIn(0, 10) * 2 +
+                            (if (stats?.isLiked == true) 20 else 0)
+                        (roll + affinity + bonus + rank).toLong()
+                    }
                 }
                 song to priority
             }.sortedByDescending { it.second }.take(request.count).map { it.first }.toList()
@@ -106,7 +114,7 @@ internal class StudioMix(private val deps: HiltKoinBridgeEntryPoint) {
                     ?: if (id == "-") null else Song.fromYouTube(id, title, artist, "", 0L, null)
             }.filter { rules.score("${it.artist} ${it.title} ${it.album}") >= 0 && languageMatches("${it.artist} ${it.title} ${it.album}", request.language) }
             val match = MixRules.match(library.map { it.artist }, rows.map { it[0] })
-            val songs = listOf(library, friends).flatten().associateBy { it.identity }
+            val songs = (friends + library).associateBy { it.identity }
             val merged = MixRules.blend(library.map { it.identity }, friends.map { it.identity }, request.count)
             return@withContext Mix(merged.mapNotNull { songs[it] },
                 "$match% artist overlap · ${friends.size} of ${rows.size} friend tracks usable")

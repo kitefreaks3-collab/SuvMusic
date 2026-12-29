@@ -83,9 +83,12 @@ internal fun MixPage(vm: PlayerViewModel, mixer: StudioMix, editor: MixEditor,
         }
     }
     ColumnPage {
-        Heading("Build a mix", "Use your queue, history and device library. Search uses the online catalogue.")
+        Heading("Build a mix", "My music uses your queue, recent history and local files. Swipe for more sources.")
         Choices(Source.entries.map { it.label }, editor.source.label) { name ->
             editor.source = Source.entries.first { it.label == name }
+        }
+        if (editor.source == Source.DAILY) {
+            Text("Today’s rotation of files already on your phone. Uses favourites and play counts with Best match.", style = MaterialTheme.typography.bodySmall)
         }
         if (editor.source == Source.BLEND) {
             OutlinedTextField(editor.friend, { editor.friend = it.take(24000) }, Modifier.fillMaxWidth(),
@@ -119,7 +122,7 @@ internal fun MixPage(vm: PlayerViewModel, mixer: StudioMix, editor: MixEditor,
             }) { Text("Reset filters") }
         }
         if (editor.expanded) {
-            Heading("Boost a genre", "Boost and exclusions are saved for Studio mixes on this phone.")
+            Heading("Boost a genre", "Boost and exclusions also tune new radio and autoplay suggestions on this phone.")
             Choices(listOf("") + GenreTaxonomy.GENRES.toList(), editor.boost, "None") {
                 editor.boost = it
                 filters.edit().putString("boost", it).apply()
@@ -171,6 +174,8 @@ internal fun MixPage(vm: PlayerViewModel, mixer: StudioMix, editor: MixEditor,
                     OutlinedButton(onClick = {
                         context.share(mix.songs.joinToString("\n\n") { shareText(it) })
                     }) { Text("Share links") }
+                    ExportPlaylist(mix.songs)
+                    OfflineButton(mix.songs, deps)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(editor.title, { editor.title = it.take(80) }, Modifier.weight(1f),
@@ -199,4 +204,38 @@ internal fun MixPage(vm: PlayerViewModel, mixer: StudioMix, editor: MixEditor,
             }
         }
     }
+}
+
+@Composable
+private fun OfflineButton(tracks: List<Song>, deps: HiltKoinBridgeEntryPoint) {
+    val context = LocalContext.current
+    val repository = remember { deps.downloadRepository() }
+    val files by repository.downloadedSongs.collectAsStateWithLifecycle()
+    val queued by repository.queueState.collectAsStateWithLifecycle()
+    val inFlight by repository.downloadingIds.collectAsStateWithLifecycle()
+    val eligible = remember(tracks, files, queued, inFlight) {
+        val skip = (files + queued).map { it.id }.toSet() + inFlight
+        tracks.distinctBy { it.id }.filter {
+            it.id !in skip && !it.isMembersOnly && it.localUri.isNullOrBlank() &&
+                it.source != com.suvojeet.suvmusic.core.model.SongSource.LOCAL &&
+                it.source != com.suvojeet.suvmusic.core.model.SongSource.DOWNLOADED
+        }
+    }
+    var confirm by remember(tracks) { mutableStateOf(false) }
+    if (eligible.isNotEmpty()) {
+        OutlinedButton({ confirm = true }) { Text("Keep offline · ${eligible.size}") }
+        if (confirm) AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Save ${eligible.size} tracks offline?") },
+            text = { Text("Use only for tracks you have permission to download. This uses data and storage. Existing files are skipped. Follow progress in Downloads.") },
+            confirmButton = {
+                TextButton({
+                    confirm = false
+                    runCatching { repository.downloadSongs(eligible) }
+                        .onFailure { context.notice("Couldn't start. Check Downloads.") }
+                }) { Text("Download") }
+            },
+            dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } }
+        )
+    } else LaunchedEffect(Unit) { confirm = false }
 }

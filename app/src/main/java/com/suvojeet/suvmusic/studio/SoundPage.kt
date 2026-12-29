@@ -64,6 +64,7 @@ internal fun SoundPage(vm: PlayerViewModel, settings: SessionManager, openEq: ()
                 scope.launch { settings.setCrossfadeMs(ms); drag = null }
             })
         Toggle("AutoMix queue", settings.automixEnabledFlow, settings::setAutomix)
+        Tempo(vm, state.currentSong?.id.orEmpty(), state.playbackSpeed, state.pitch)
         Heading("Practice speed")
         Choices(listOf("0.75", "0.9", "1.0", "1.1", "1.25"), state.playbackSpeed.toString()) {
             vm.setPlaybackParameters(it.toFloat(), state.pitch)

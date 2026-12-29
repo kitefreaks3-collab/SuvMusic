@@ -571,6 +571,10 @@ class PlayerViewModel @Inject constructor(
     }
     
     fun playSong(song: Song, queue: List<Song> = listOf(song), startIndex: Int = 0) {
+        if (fileOpenJob != null && fileOpenJob?.isCompleted != true) {
+            fileOpenJob?.cancel()
+            fileOpenJob = null
+        }
         resetQueueMix()
         // Reset radio base so Autoplay adapts to this new song
         radioBaseSongId = null
@@ -1107,78 +1111,51 @@ class PlayerViewModel @Inject constructor(
      * Play an audio file from a local URI (opened from external file manager).
      * Extracts metadata using MediaMetadataRetriever and creates a local Song.
      */
+    private var fileOpenJob: Job? = null
+
     fun playFromLocalUri(context: Context, uri: android.net.Uri) {
-        viewModelScope.launch {
+        fileOpenJob?.cancel()
+        val app = context.applicationContext
+        fileOpenJob = viewModelScope.launch {
             try {
-                // Take persistent permission if it's a content URI
-                if (uri.scheme == "content") {
+                val song = withContext(Dispatchers.IO) {
+                    if (uri.scheme == "content") {
+                        try {
+                            app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        } catch (_: SecurityException) {
+                            // An ACTION_VIEW sender might only grant temporary access.
+                        }
+                    }
+                    val reader = MediaMetadataRetriever()
                     try {
-                        context.contentResolver.takePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        reader.setDataSource(app, uri)
+                        Song.fromLocal(
+                            id = uri.toString().hashCode().toLong(),
+                            title = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                                ?: getFileNameFromUri(app, uri) ?: "Unknown Title",
+                            artist = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                                ?: reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                                ?: "Unknown Artist",
+                            album = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty(),
+                            duration = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                ?.toLongOrNull() ?: 0L,
+                            albumArtUri = null,
+                            contentUri = uri
                         )
-                    } catch (e: SecurityException) {
-                        // Permission might not be grantable, continue anyway
-                        Log.w("PlayerViewModel", "Could not take persistent permission: ${e.message}")
+                    } finally {
+                        reader.release()
                     }
                 }
-                
-                // Extract metadata from the audio file
-                val retriever = MediaMetadataRetriever()
-                try {
-                    retriever.setDataSource(context, uri)
-                    
-                    val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                        ?: getFileNameFromUri(context, uri)
-                        ?: "Unknown Title"
-                    
-                    val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                        ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
-                        ?: "Unknown Artist"
-                    
-                    val album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                        ?: ""
-                    
-                    val durationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    val duration = durationStr?.toLongOrNull() ?: 0L
-                    
-                    // Try to get album art
-                    val embeddedArt = retriever.embeddedPicture
-                    val albumArtUri: android.net.Uri? = if (embeddedArt != null) {
-                        // Create a temporary file for album art or use a content URI approach
-                        // For simplicity, we'll use the audio URI itself as a reference
-                        null // Album art will be extracted by Coil if needed
-                    } else {
-                        null
-                    }
-                    
-                    // Create a unique ID from the URI
-                    val songId = uri.toString().hashCode().toLong()
-                    
-                    val song = Song.fromLocal(
-                        id = songId,
-                        title = title,
-                        artist = artist,
-                        album = album,
-                        duration = duration,
-                        albumArtUri = albumArtUri,
-                        contentUri = uri
-                    )
-                    
-                    // Play the song
-                    playSong(song)
-                    
-                } finally {
-                    retriever.release()
-                }
-                
-            } catch (e: Exception) {
-                Log.e("PlayerViewModel", "Error playing local file", e)
-                e.printStackTrace()
+                fileOpenJob = null
+                playSong(song)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                SnackbarUtil.showError("Could not read this audio file. Check file access or try another track.")
             }
         }
     }
-    
+
     fun calibrateAudioAr() {
         audioARManager.calibrate()
     }

@@ -21,8 +21,25 @@ import javax.inject.Singleton
  */
 @Singleton
 class SmartQueueManager @Inject constructor(
-    private val recommendationEngine: RecommendationEngine
+    private val recommendationEngine: RecommendationEngine,
+    @param:dagger.hilt.android.qualifiers.ApplicationContext private val app: android.content.Context
 ) {
+    // Apply opt-in exclusions to automatic suggestions only. Never filter a
+    // manually selected song or rewrite the user's existing queue.
+    private fun tuned(songs: List<Song>): List<Song> {
+        val prefs = app.getSharedPreferences("studio_filters", 0)
+        val skip = prefs.getString("omit", "").orEmpty()
+        val boost = prefs.getString("boost", "").orEmpty()
+        if (skip.isBlank() && boost.isBlank()) return songs
+        val rules = com.suvojeet.suvmusic.studio.MixRules.Query(boost, skip)
+        return songs.mapNotNull { track ->
+            val genres = GenreTaxonomy.topGenres(GenreTaxonomy.inferGenreVector(track.title, track.artist))
+                .joinToString(" ") { it.first }
+            val score = rules.score("${track.title} ${track.album} ${track.artist} $genres")
+            if (score < 0) null else track to score
+        }.sortedByDescending { it.second }.map { it.first }
+    }
+
     companion object {
         private const val TAG = "SmartQueueManager"
 
@@ -114,7 +131,7 @@ class SmartQueueManager @Inject constructor(
             }
 
             val addedIds = allNewSongs.map { it.id }.toSet()
-            val filtered = candidates.filter { it.id !in blockedIds && it.id !in addedIds }
+            val filtered = tuned(candidates).filter { it.id !in blockedIds && it.id !in addedIds }
             allNewSongs.addAll(filtered)
 
             if (filtered.isEmpty()) {
@@ -155,7 +172,7 @@ class SmartQueueManager @Inject constructor(
 
         // Fetch up to 50 songs for initial queue
         val songs = recommendationEngine.getUpNext(seedSong, initialQueue, 50)
-        val filtered = songs.filter { it.id !in existingIds }
+        val filtered = tuned(songs).filter { it.id !in existingIds }
 
         if (filtered.isNotEmpty()) {
             lastSeedId = filtered.last().id

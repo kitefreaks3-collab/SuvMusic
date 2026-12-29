@@ -194,6 +194,8 @@ object GenreTaxonomy {
      */
     fun indexOf(genre: String): Int = INDEX_MAP[genre.lowercase()] ?: -1
 
+    private val sortedKeywords by lazy { KEYWORD_GENRE_MAP.keys.sortedByDescending { it.length } }
+
     /**
      * Infer a genre vector for a song from its title and artist name.
      * Uses keyword matching against the taxonomy.
@@ -205,7 +207,6 @@ object GenreTaxonomy {
         val text = "$title $artist".lowercase()
 
         // Match longer keyword phrases first (sorted by descending length)
-        val sortedKeywords = KEYWORD_GENRE_MAP.keys.sortedByDescending { it.length }
 
         var matchCount = 0
         for (keyword in sortedKeywords) {

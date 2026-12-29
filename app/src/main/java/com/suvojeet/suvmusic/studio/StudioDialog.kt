@@ -69,6 +69,21 @@ internal fun StudioDialog(
     val state by vm.playbackInfo.collectAsStateWithLifecycle()
     val mixer = remember { StudioMix(deps) }
     val mixState = remember { MixEditor() }
+    StudioShell(song, state.isPlaying, vm::togglePlayPause, vm::seekToNext, close, openRoom) { tab ->
+        when (tab) {
+            0 -> MixPage(vm, mixer, mixState, deps, settings)
+            1 -> SingPage(vm, song, deps.spatialAudioProcessor())
+            2 -> MomentsPage(vm.playerState, vm::seekTo, { vm.listenTogetherManager.isInRoom }, song)
+            3 -> SoundPage(vm, settings, openEq, openDevices)
+        }
+    }
+}
+
+@Composable
+internal fun StudioShell(
+    song: Song, playing: Boolean, playPause: () -> Unit, next: () -> Unit,
+    close: () -> Unit, openRoom: () -> Unit, page: @Composable (Int) -> Unit
+) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val labels = listOf("Mix", "Sing", "Moments", "Sound")
     val icons = listOf(Icons.Default.AutoAwesome, Icons.Default.Mic, Icons.Default.Bookmarks, Icons.Default.Tune)
@@ -90,20 +105,15 @@ internal fun StudioDialog(
                             Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
                             Text(song.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        FilledIconButton(onClick = vm::togglePlayPause) {
-                            Icon(if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                if (state.isPlaying) "Pause" else "Play")
+                        FilledIconButton(onClick = playPause) {
+                            Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                if (playing) "Pause" else "Play")
                         }
-                        IconButton(onClick = vm::seekToNext) { Icon(Icons.Default.SkipNext, "Next") }
+                        IconButton(onClick = next) { Icon(Icons.Default.SkipNext, "Next") }
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    when (tab) {
-                        0 -> MixPage(vm, mixer, mixState, deps, settings)
-                        1 -> SingPage(vm, song, deps.spatialAudioProcessor())
-                        2 -> MomentsPage(vm, song)
-                        3 -> SoundPage(vm, settings, openEq, openDevices)
-                    }
+                    page(tab)
                 }
                 NavigationBar(windowInsets = WindowInsets(0,0,0,0)) {
                     labels.forEachIndexed { index, label ->

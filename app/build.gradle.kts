@@ -88,6 +88,15 @@ android {
         }
     }
     
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "2g"
+            it.testLogging.events("passed", "skipped", "failed")
+            it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+    }
+
     compileOptions {
         // Enable desugaring for Java 8+ APIs on older Android versions
         isCoreLibraryDesugaringEnabled = true
@@ -278,6 +287,9 @@ dependencies {
     
     // Testing
     testImplementation(libs.junit)
+    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
