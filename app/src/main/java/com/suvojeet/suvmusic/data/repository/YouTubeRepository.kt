@@ -176,19 +176,7 @@ class YouTubeRepository @Inject constructor(
             }
         }
 
-        // Dedupe on id *and* on a title/artist fingerprint — the same track routinely comes
-        // back under several video ids.
-        val seenIds = mutableSetOf<String>()
-        val seenFingerprints = mutableSetOf<String>()
-        val fingerprintRegex = Regex("[^a-z0-9]")
-
-        return candidates.filter { song ->
-            val title = song.title.lowercase().replace(fingerprintRegex, "")
-            val artist = song.artist.lowercase().replace(fingerprintRegex, "")
-            val isNewId = seenIds.add(song.id)
-            val isNewFingerprint = seenFingerprints.add("$title|$artist")
-            isNewId && isNewFingerprint
-        }
+        return com.suvojeet.suvmusic.util.distinctRelatedSongs(candidates)
     }
 
     /**

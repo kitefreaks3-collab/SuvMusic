@@ -5,9 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -34,6 +32,7 @@ private fun readNotes(value: String): List<Moment> = runCatching {
     }
 }.getOrDefault(emptyList())
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MomentsPage(
     playerState: StateFlow<PlayerState>, seek: (Long) -> Unit, inRoom: () -> Boolean, song: Song
@@ -77,14 +76,14 @@ internal fun MomentsPage(
     }
     ColumnPage {
         Heading("Practice loop · ${MixRules.clock(second * 1000)}", "Set two points at least one second apart. Looping ends when you leave Moments.")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { start = now(); end = null }, enabled = !inRoom()) {
                 Text(start?.let { "A  " + MixRules.clock(it) } ?: "Set A")
             }
             OutlinedButton(onClick = {
                 val ms = now()
                 if (ms - (start ?: ms) >= 1000) end = ms else context.notice("B must be at least one second after A")
-            }, enabled = start != null) { Text(end?.let { "B  " + MixRules.clock(it) } ?: "Set B") }
+            }, enabled = start != null && !inRoom()) { Text(end?.let { "B  " + MixRules.clock(it) } ?: "Set B") }
             TextButton({ start = null; end = null }) { Text("Clear") }
         }
         HorizontalDivider()
@@ -133,7 +132,7 @@ internal fun MomentsPage(
             }
         }) { Text("Open MyJio or activation guide") }
         Heading("Find this recording", "Search by title and artist. Results can vary by service.")
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val query = Uri.encode(song.title + " " + song.artist)
             mapOf("Spotify" to "https://open.spotify.com/search/$query", "Apple Music" to "https://music.apple.com/in/search?term=$query",
                 "YouTube Music" to "https://music.youtube.com/search?q=$query", "SoundCloud" to "https://soundcloud.com/search/sounds?q=$query").forEach { (name, url) ->

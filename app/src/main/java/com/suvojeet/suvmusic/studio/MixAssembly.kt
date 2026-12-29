@@ -46,7 +46,14 @@ internal fun assembleMix(
             byName[fingerprint(artist, title)] ?: if (id == "-") null
             else byId[id] ?: if (!online) null else Song.fromYouTube(id, title, artist, "", 0L, null)
         }
-        val other = engine.rank(available, fromFriend = true)
+        var other = engine.rank(available, fromFriend = true)
+        if (other.isEmpty() && plan != null && query != request.prompt) {
+            // An overly narrow provider suggestion can match only one listener.
+            // Re-score both sides with the original mood before giving up.
+            val original = ranker(request.prompt)
+            other = original.rank(available, fromFriend = true)
+            picks = original.rank(candidates)
+        }
         if (other.isEmpty()) return Mix(emptyList(),
             "No playable friend tracks match. Check filters, connection and local files.")
         if (picks.isEmpty()) return Mix(emptyList(),
@@ -58,7 +65,9 @@ internal fun assembleMix(
         val lookup = (other + picks).associateBy { it.song.identity }
         val names = MixRules.blend(picks.map { it.song.identity }, other.map { it.song.identity }, request.count * 2)
         val combined = names.mapNotNull(lookup::get).distinctBy { it.song.id }.take(request.count)
-        return mix(combined, "${combined.size} tracks · $overlap% artist overlap · ${other.size} friend picks")
+        val friendNames = other.mapTo(hashSetOf()) { it.song.identity }
+        val fromFriend = combined.count { it.song.identity in friendNames }
+        return mix(combined, "${combined.size} tracks · $overlap% artist overlap · $fromFriend from friend’s list")
     }
     val detail = when {
         picks.isEmpty() && search && catalogue.failed -> "Search unavailable. Retry or switch to My music."

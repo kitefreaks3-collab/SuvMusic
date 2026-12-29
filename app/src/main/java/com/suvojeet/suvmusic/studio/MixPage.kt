@@ -25,6 +25,15 @@ import com.suvojeet.suvmusic.ui.viewmodel.PlayerViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+// Accept an optional SuvMix/1 paste from the earlier installation. Only
+// distinct artist names are retained. No import reads another app's storage.
+internal fun artistInput(raw: String, previous: String): String {
+    if (!raw.trimStart().startsWith("SuvMix/1")) return raw.take(240)
+    return MixRules.parse(raw.trimStart()).asSequence().map { it[0] }
+        .filter { artistKey(it).isNotEmpty() }.distinctBy(::artistKey)
+        .take(10).joinToString(", ").take(240).ifBlank { previous }
+}
+
 internal class MixEditor(start: StudioShortcut = StudioShortcut.MIX) {
     var prompt by mutableStateOf("")
     var friend by mutableStateOf("")
@@ -175,10 +184,10 @@ internal fun MixPage(vm: PlayerViewModel, mixer: StudioMix, editor: MixEditor,
             }
             if (!incognito) {
                 OutlinedTextField(editor.favourites, {
-                    editor.favourites = it.take(240)
+                    editor.favourites = artistInput(it, editor.favourites)
                     filters.edit().putString("artists", editor.favourites).apply()
                 }, Modifier.fillMaxWidth(), label = { Text("Favourite artists, comma separated") },
-                    supportingText = { Text("Boosts matching artists on this phone. Clear this field to forget them.") })
+                    supportingText = { Text("Or paste Share for Blend from your earlier app. Only artist names are saved locally. Clear to forget.") })
             }
             Heading("Boost a genre", "Boost and exclusions also tune new radio and autoplay suggestions on this phone.")
             Choices(listOf("") + GenreTaxonomy.GENRES.toList(), editor.boost, "None") {

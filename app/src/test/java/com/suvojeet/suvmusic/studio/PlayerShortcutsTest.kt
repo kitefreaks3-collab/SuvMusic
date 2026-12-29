@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -51,7 +53,10 @@ class PlayerShortcutsTest {
         compose.onNodeWithText("Notes").assertIsDisplayed()
         compose.onNodeWithText("Sound").assertIsDisplayed().performClick()
         compose.onNodeWithText("Page 3").assertIsDisplayed()
-        compose.onNodeWithText("Sing").performClick()
+        // Both the shortcut behind the dialog and its navigation tab say Sing.
+        val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+        compose.onNode(hasText("Sing") and tab).assertIsNotSelected().performClick()
+        compose.onNode(hasText("Sing") and tab).assertIsSelected()
         compose.onNodeWithText("Page 1").assertIsDisplayed()
         compose.onNodeWithContentDescription("Close Studio").performClick()
         compose.onNodeWithText("Page 1").assertDoesNotExist()

@@ -148,6 +148,74 @@ class MixRankingTest {
         assertEquals("Your study session",mix.intro)
     }
 
+    @Test fun relatedFallbackOnlyUsesAPublicNowPlayingArtist() = runBlocking {
+        val lookups = mutableListOf<String>()
+        val played = track("abcdefghijk","Silver").copy(source=SongSource.YOUTUBE)
+        val next = track("next","Silver")
+        suspend fun get(current: Song?, incognito: Boolean = false) =
+            nowPlayingSuggestions(current,incognito,{ lookups.add(it.id); listOf(it) },
+                { lookups.add(it); listOf(next) })
+        get(null)
+        get(played, true)
+        get(played.copy(source=SongSource.LOCAL))
+        get(played.copy(source=SongSource.DOWNLOADED))
+        get(played.copy(isMembersOnly=true))
+        assertTrue(lookups.isEmpty())
+        assertEquals(listOf(next),get(played).songs)
+        assertEquals(listOf("abcdefghijk","silver songs"),lookups)
+        val related = nowPlayingSuggestions(played,false,{ listOf(next) },{ error("unexpected lookup") })
+        assertEquals(listOf(next),related.songs)
+    }
+
+    @Test fun manualSeedCanReadOnlyArtistsFromPriorApp() {
+        val shared = "SuvMix/1\nBirch\tTrack A\tabcdefghijk\nBirch - Topic\tTrack B\t-\nEcho\tSong C\t-\nUnknown\tTrack D\t-"
+        assertEquals("Birch, Echo",artistInput(shared,""))
+        assertEquals("Old choice",artistInput("SuvMix/1\nbad","Old choice"))
+        assertEquals("",artistInput("","Old choice"))
+        assertEquals("E, F",artistInput("E, F",""))
+    }
+
+    @Test fun preserveBothListenersWhenCloudTermsMissTheGuest() {
+        val request = base.copy(source=Source.BLEND,friend="SuvMix/1\nGuest\tDrive\t11111111111\nOther\tDrive\t22222222222",
+            prompt="Road trip",ai=true,count=2)
+        val result = assembleMix(request,MixLibrary(), listOf(track("me","Solar","Highway Metal")),
+            plan=DjPlan("metal","Original intro"))
+        assertEquals(2,result.songs.size)
+        assertEquals("me",result.songs.first().id)
+        assertTrue(result.songs.last().artist in listOf("Guest","Other"))
+        assertTrue(result.summary.contains("1 from friend"))
+    }
+
+    @Test fun relatedSongsRetainIndianLanguagesAndDifferentVowels() {
+        val a = track("1","कलाकार","कल")
+        val b = track("2","कलाकार","काल")
+        val c = track("3","শিল্পী","মেঘ")
+        val rows = listOf(a,b,c,a.copy(id="4",artist="कलाकार - Topic"),c.copy(title="alt"))
+        val unique = com.suvojeet.suvmusic.util.distinctRelatedSongs(rows)
+        assertEquals(listOf(a,b,c),unique)
+        assertEquals(3,build(emptyList(),remote=unique).songs.size)
+    }
+
+    @Test fun generatedBlendsRepresentBothSidesWithoutRepeats() {
+        repeat(100) { seed ->
+            val random = Random(seed)
+            val size = random.nextInt(2,24)
+            val own = List(size) { track("own$it", "Artist " + random.nextInt(6),"Home $it") }
+            val guest = List(size) {
+                track("g" + it.toString().padStart(10,'0'), "Artist " + random.nextInt(6),"Guest $it")
+                    .copy(source = SongSource.YOUTUBE)
+            }
+            val request = base.copy(source=Source.BLEND,count=size,friend=exchange(guest + guest),round=seed)
+            val mix = build(own,request=request)
+            assertEquals(size,mix.songs.size)
+            assertEquals(size,mix.songs.map { it.identity }.distinct().size)
+            assertEquals(size / 2,mix.songs.count { it.source == SongSource.YOUTUBE })
+            assertEquals((size + 1) / 2,mix.songs.count { it in own })
+            val excluded = mix.songs.last().id
+            assertFalse(build(own,MixLibrary(disliked=setOf(excluded)),request).songs.any { it.id == excluded })
+        }
+    }
+
     @Test fun generatedLibrariesRespectLimitsFiltersAndDeterminism() {
         repeat(120) { n ->
             val random = Random(n)

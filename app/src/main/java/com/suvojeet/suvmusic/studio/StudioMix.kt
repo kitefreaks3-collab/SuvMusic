@@ -91,17 +91,13 @@ internal class StudioMix(private val deps: HiltKoinBridgeEntryPoint) {
                 deps.youTubeRepository().searchOrNull(it)
             }
             source == Source.FOR_YOU -> {
-                // Only an already public, currently playing seed goes to the catalogue.
-                // Never upload a local path, history row, friend list or favourite artist list.
-                val related = optionalCall {
-                    when {
-                        current == null -> emptyList()
-                        MixRules.validVideoId(current.publicId) -> deps.youTubeRepository().getRelatedSongs(current.id)
-                        current.source == SongSource.REMOTE -> deps.remoteAudioRepository().getRelatedSongs(current.id)
-                        else -> emptyList()
-                    }
-                }.orEmpty()
-                Catalogue(related)
+                nowPlayingSuggestions(current, privateMode,
+                    related = { song ->
+                        if (song.source == SongSource.REMOTE)
+                            deps.remoteAudioRepository().getRelatedSongs(song.id)
+                        else deps.youTubeRepository().getRelatedSongs(song.id)
+                    },
+                    lookup = { deps.youTubeRepository().searchOrNull(it) })
             }
             else -> return@withContext Mix(emptyList(), "Enter a mood, genre or artist to search.")
         }
@@ -131,6 +127,24 @@ internal suspend fun searchCatalogue(
     if (first == null) delay(350)
     val second = optionalCall { lookup(if (first == null) terms else fallback) }
     return Catalogue(second.orEmpty(), second == null)
+}
+
+// Only the current public track may seed discovery. Never send local file metadata,
+// saved favourite artists, old plays, or a friend's shared tracks for this fallback.
+internal suspend fun nowPlayingSuggestions(
+    song: Song?, privateMode: Boolean, related: suspend (Song) -> List<Song>?,
+    lookup: suspend (String) -> List<Song>?
+): Catalogue {
+    if (privateMode || song == null || song.isMembersOnly || song.source !in
+        setOf(SongSource.YOUTUBE, SongSource.YOUTUBE_MUSIC, SongSource.REMOTE)) return Catalogue()
+    if (song.source != SongSource.REMOTE && !MixRules.validVideoId(song.publicId)) return Catalogue()
+    val relatedSongs = optionalCall { related(song) }
+    if (relatedSongs.orEmpty().any { it.id != song.id && it.identity != song.identity && !it.isMembersOnly })
+        return Catalogue(relatedSongs.orEmpty())
+    val artist = artistKey(song.artist).take(100)
+    if (artist.isBlank()) return Catalogue(failed = relatedSongs == null)
+    val fallback = optionalCall { lookup("$artist songs") }
+    return Catalogue(fallback.orEmpty(), failed = fallback == null)
 }
 
 // Published titles rarely contain a language tag. Never claim audio-language detection.

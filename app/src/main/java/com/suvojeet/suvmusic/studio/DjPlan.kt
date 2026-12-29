@@ -62,17 +62,36 @@ internal data class DjPlan(val terms: String, val intro: String) {
             return http.newCall(post).execute().use {
                 check(it.isSuccessful)
                 val j = JSONObject(it.peekBody(64 * 1024L).string())
-                val value = when (provider) {
-                    "OPENAI" -> j.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
-                    "GEMINI" -> j.getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
-                        .getJSONArray("parts").getJSONObject(0).getString("text")
-                    else -> j.getJSONArray("content").getJSONObject(0).getString("text")
-                }
-                val plan = JSONObject(value.substring(value.indexOf('{'), value.lastIndexOf('}') + 1))
-                val terms = MixRules.key(plan.getString("terms")).take(120).trim()
-                require(terms.isNotEmpty())
-                DjPlan(terms, plan.optString("intro").trim().take(160))
+                decode(provider, j)
             }
+        }
+
+        // Read only public text blocks. Providers may split JSON across parts.
+        internal fun decode(provider: String, response: JSONObject): DjPlan {
+            fun blocks(parts: JSONArray, gemini: Boolean) = buildString {
+                for (i in 0 until parts.length()) {
+                    val part = parts.optJSONObject(i) ?: continue
+                    if (gemini && part.optBoolean("thought", false)) continue
+                    if (!gemini && part.optString("type") != "text") continue
+                    if (part.opt("text") is String) append(part.getString("text"))
+                }
+            }
+            val value = when (provider) {
+                "OPENAI" -> response.getJSONArray("choices").getJSONObject(0)
+                    .getJSONObject("message").getString("content")
+                "GEMINI" -> blocks(response.getJSONArray("candidates").getJSONObject(0)
+                    .getJSONObject("content").getJSONArray("parts"), true)
+                "ANTHROPIC" -> blocks(response.getJSONArray("content"), false)
+                else -> error("Unsupported AI provider")
+            }
+            val start = value.indexOf('{')
+            val end = value.lastIndexOf('}')
+            require(start >= 0 && end > start)
+            val plan = JSONObject(value.substring(start, end + 1))
+            val terms = MixRules.key(plan.opt("terms") as? String ?: "").take(120).trim()
+            require(terms.isNotEmpty())
+            val intro = (plan.opt("intro") as? String).orEmpty().trim().take(160)
+            return DjPlan(terms, intro)
         }
     }
 }
