@@ -48,6 +48,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -233,6 +234,23 @@ class SessionManager @Inject constructor(
         private val DISCORD_TOKEN_KEY = stringPreferencesKey("discord_token")
         private val DISCORD_USE_DETAILS_KEY = booleanPreferencesKey("discord_use_details")
         
+        private val PHONE_EFFECTS_KEY = booleanPreferencesKey("use_phone_audio_effects")
+
+        // Read a single DataStore snapshot so mode changes cannot briefly enable
+        // both offload and an effect that requires the standard mixer.
+        internal fun playbackEffects(prefs: Preferences, edgeNeo: Boolean): PlaybackEffects {
+            val ar = prefs[AUDIO_AR_ENABLED_KEY] == true
+            val phone = prefs[PHONE_EFFECTS_KEY] ?: (edgeNeo && !ar)
+            return PlaybackEffects(
+                phone = phone,
+                spatial = !phone && ar,
+                normalize = !phone && prefs[VOLUME_NORMALIZATION_ENABLED_KEY] == true,
+                boost = !phone && prefs[VOLUME_BOOST_ENABLED_KEY] == true,
+                boostAmount = prefs[VOLUME_BOOST_AMOUNT_KEY] ?: 0,
+                offload = !phone && prefs[AUDIO_OFFLOAD_ENABLED_KEY] == true
+            )
+        }
+
         // Audio AR
         private val AUDIO_AR_ENABLED_KEY = booleanPreferencesKey("audio_ar_enabled")
         private val AUDIO_AR_SENSITIVITY_KEY = floatPreferencesKey("audio_ar_sensitivity")
@@ -1852,18 +1870,33 @@ class SessionManager @Inject constructor(
     }
 
 
-    // --- Audio AR ---
+    // --- Device audio and Audio AR ---
 
-    val audioArEnabledFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
-        preferences[AUDIO_AR_ENABLED_KEY] ?: false
+    val isEdgeNeo = android.os.Build.MODEL.orEmpty().contains("edge 50 neo", ignoreCase = true)
+
+    internal data class PlaybackEffects(
+        val phone: Boolean, val spatial: Boolean, val normalize: Boolean,
+        val boost: Boolean, val boostAmount: Int, val offload: Boolean
+    ) {
+        fun canOffload(karaoke: Boolean) = offload && !phone && !spatial && !normalize && !boost && !karaoke
     }
 
-    suspend fun isAudioArEnabled(): Boolean =
-        context.dataStore.data.first()[AUDIO_AR_ENABLED_KEY] ?: false
+    internal val playbackEffectsFlow = context.dataStore.data
+        .map { playbackEffects(it, isEdgeNeo) }
+        .distinctUntilChanged()
+    val phoneEffectsFlow = playbackEffectsFlow.map { it.phone }.distinctUntilChanged()
+    val audioArEnabledFlow = playbackEffectsFlow.map { it.spatial }.distinctUntilChanged()
+
+    suspend fun setPhoneEffects(enabled: Boolean) {
+        context.dataStore.edit { it[PHONE_EFFECTS_KEY] = enabled }
+    }
+
+    suspend fun isAudioArEnabled(): Boolean = audioArEnabledFlow.first()
 
     suspend fun setAudioArEnabled(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[AUDIO_AR_ENABLED_KEY] = enabled
+            if (enabled) preferences[PHONE_EFFECTS_KEY] = false
         }
     }
 
@@ -2315,7 +2348,6 @@ class SessionManager @Inject constructor(
 
     // Keep existing user choices. On the Edge 50 Neo start with adaptive
     // streaming on metered mobile data, retaining High on Wi-Fi.
-    val isEdgeNeo = android.os.Build.MODEL.orEmpty().contains("edge 50 neo", ignoreCase = true)
     private val mobileDefault = if (isEdgeNeo) AudioQuality.AUTO else AudioQuality.HIGH
     suspend fun getMobileAudioQuality(): AudioQuality {
         val qualityName = context.dataStore.data.first()[MOBILE_AUDIO_QUALITY_KEY]

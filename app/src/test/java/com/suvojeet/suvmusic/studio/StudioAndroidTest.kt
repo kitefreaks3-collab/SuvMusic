@@ -22,6 +22,28 @@ import org.robolectric.annotation.Config
 class StudioAndroidTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun phoneEffectsAndShortcutOnNarrowScreen() {
+        val enabled = androidx.compose.runtime.mutableStateOf(false)
+        var opens = 0
+        val installed = androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent {
+            MaterialTheme {
+                PhoneAudioControls(
+                    enabled.value, { enabled.value = it }, hasDolbyLauncher = installed.value
+                ) { opens++ }
+            }
+        }
+        val toggle = compose.onNodeWithText("Use phone effects")
+        toggle.assertIsOff().performClick()
+        toggle.assertIsOn()
+        compose.onNodeWithText("Open Dolby Atmos").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, opens); installed.value = false }
+        compose.onNodeWithText("Open sound settings").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(2, opens) }
+        toggle.performClick().assertIsOff()
+        compose.onNodeWithText("Open sound settings").assertDoesNotExist()
+    }
+
     @Test fun controlsAndTimestampNotes() {
         val song = Song("studio-test", "Track", "Artist", "", 180000L, null, SongSource.LOCAL)
         val player = MutableStateFlow(PlayerState(currentSong = song, currentPosition = 62000L))

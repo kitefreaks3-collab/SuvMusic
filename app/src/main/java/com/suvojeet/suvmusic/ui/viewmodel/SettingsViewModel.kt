@@ -203,6 +203,12 @@ class SettingsViewModel @Inject constructor(
 
     // Audio AR
     val audioArEnabled = sessionManager.audioArEnabledFlow
+    val phoneEffects = sessionManager.phoneEffectsFlow
+    val phoneEffectsDefault = sessionManager.isEdgeNeo
+
+    fun setPhoneEffects(enabled: Boolean) {
+        viewModelScope.launch { sessionManager.setPhoneEffects(enabled) }
+    }
     
     // Lyrics Settings Flows
     val lyricsLineSpacing = sessionManager.lyricsLineSpacingFlow

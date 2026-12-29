@@ -10,10 +10,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class SpatialAudioProcessor @Inject constructor(
+class SpatialAudioProcessor internal constructor(
     private val nativeSpatialAudio: NativeSpatialAudio,
-    private val audioARManager: AudioARManager
+    private val readBalance: () -> Float
 ) : BaseAudioProcessor() {
+    @Inject constructor(nativeSpatialAudio: NativeSpatialAudio, audioARManager: AudioARManager) :
+        this(nativeSpatialAudio, { audioARManager.stereoBalance.value })
 
     private val reducer = com.suvojeet.suvmusic.studio.CenterReducer()
     private val reduceCenter = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -35,7 +37,12 @@ class SpatialAudioProcessor @Inject constructor(
     private var isSpatialEnabled = false
     private var isLimiterEnabled = false
     private var isCrossfeedEnabled = false
-    private var currentPitch = 1.0f
+    @Volatile private var currentPitch = 1.0f
+    @Volatile var phoneEffects = false
+        internal set
+
+    // Media3 handles user-requested pitch only while our native chain is bypassed.
+    val media3Pitch: Float get() = if (phoneEffects) currentPitch else 1f
     @Volatile private var spatialStrength = 0.7f // 0..1; user-controlled spatial intensity
 
     fun setSpatialEnabled(enabled: Boolean) {
@@ -275,6 +282,10 @@ class SpatialAudioProcessor @Inject constructor(
         // Run before the native spatializer changes the stereo image.
         reducer.process(outBuffer, channelCount, sampleRate, reduction)
 
+        // Sing is a deliberate edit to the song. In phone mode skip everything
+        // else in the native chain, even if an EQ preset or AI tuner is active.
+        if (phoneEffects) return
+
         // 3. Process with Native JNI if effects are active
         val effectsActive = isSpatialEnabled || isLimiterEnabled || (isCrossfeedEnabled && !isSpatialEnabled) || currentPitch != 1.0f
         
@@ -288,7 +299,7 @@ class SpatialAudioProcessor @Inject constructor(
         // "soundstage depth" slider in Playback Settings has a clear
         // audible effect — at 0% the spatializer is a no-op even when
         // toggled on, at 100% we use the full π/2 sweep.
-        val currentBalance = audioARManager.stereoBalance.value
+        val currentBalance = readBalance()
         if (isSpatialEnabled) {
             azimuth = currentBalance * (Math.PI.toFloat() / 2f) * spatialStrength
             elevation = 0f

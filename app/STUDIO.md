@@ -1,6 +1,6 @@
 # SuvMusic Studio for Android
 
-The Studio debug build uses `com.suvojeet.suvmusic.studio`. It can coexist with the original and the earlier `.ayushdev` build. App-private settings, logins, history, downloads metadata and playlists start separately. Shared device audio may be visible in both apps if permission is granted. Keep the working installation. Debug signing keys can differ between CI runs, so use the final artifact for testing.
+SuvMusic Studio Audio uses `com.suvojeet.suvmusic.studio.audio` for debug builds. It can coexist with the original, the earlier `.ayushdev` build and Studio 2.6.9.0. App-private settings, logins, history, downloads metadata and playlists start separately. Shared device audio may be visible in both apps if permission is granted. Keep the working installation. Debug signing keys can differ between CI runs, so use the final artifact for testing.
 
 Open the full player while a song is loaded. Tap the current song’s three-dot menu and **Music Studio**. All four sections keep the player controls on screen.
 
@@ -24,6 +24,16 @@ Tap **Set A**, then **Set B** at least one second later. This practice loop foll
 
 ## Sound
 
+### Use phone effects
+
+Open **Music Studio → Sound** or **Playback settings → Sound processing**. Use phone effects defaults to on for the Motorola Edge 50 Neo unless you already chose Audio AR or saved another preference.
+
+1. Turn on **Use phone effects** and tap **Open Dolby Atmos**. If the shortcut is unavailable, use **Open sound settings** and look for **Sound & vibration → Dolby Atmos**.
+2. In Motorola’s controls, select **Music** or **Smart audio**. Start with a comfortable listening volume. To check a different output, connect your headphones and check that output’s profile.
+3. To return to the app’s EQ and spatial controls, switch **Use phone effects** off. Any saved app presets return. Manage Dolby itself through the phone.
+
+In this mode SuvMusic uses Android’s music playback path and advertises the current audio session to compatible effects controllers. It skips the app’s native EQ, spatializer, bass boost, virtualizer, crossfeed and volume effects, and keeps offload off. Sing reduction, speed, pitch and fades remain available. Android and the phone vendor control which outputs and applications receive effects. The switch cannot verify or activate Dolby, decode Atmos mixes or convert stereo to a native Atmos recording. No proprietary audio SDK is included.
+
 Edge 50 Neo defaults to adaptive mobile audio and high quality on Wi-Fi unless the user has set a different quality. Adjust speed, pitch, crossfade, appearance, spatial processing, haptics, announcements and output devices here. Tap along with one track at least four times, keep its tempo, skip and tap another track to match playback speed. Matching is manual and limited to 0.7–1.4×. It does not align the beats automatically.
 
 The Android file picker lets you open audio and copy a selected file to a local folder or connected cloud provider. For WAV part export, choose your own standard PCM stereo WAV (16-bit, 8–96 kHz, up to 256 MiB), pick a part and choose a new destination. Stay on the page until it finishes. Allow free space for a temporary file and the output. The spectral masks estimate bass, sharp attacks, centre and backing, with possible bleed. The output can differ from studio multitracks.
@@ -38,4 +48,4 @@ Build and test from the repository root with the existing Android SDK and NDK to
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-Studio tests cover signal processing, WAV validation and reconstruction, metadata scoring and exchange, DJ playlist sanitisation, script filters and an API 36 Robolectric phone UI scenario. Hardware checks still require an Android phone. Verify playback through a speaker and Bluetooth, device permissions, cloud document access, downloaded language models, room synchronisation, updates and background playback before adopting the build as a daily player.
+Studio tests cover signal processing, WAV validation and reconstruction, metadata scoring and exchange, DJ playlist sanitisation, script filters and API 36 Robolectric phone UI scenarios. Audio tests cover saved choices, PCM16 bypass, pitch routing, effect session changes and shortcut fallback. Hardware checks still require an Android phone. Verify playback through a speaker and Bluetooth, device permissions, cloud document access, downloaded language models, room synchronisation, updates and background playback before adopting the build as a daily player.

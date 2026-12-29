@@ -3300,9 +3300,11 @@ class MusicPlayer @Inject constructor(
                 delay(stepTime)
             }
             
-            // Final target speed
-            mediaController?.playbackParameters = androidx.media3.common.PlaybackParameters(clampedSpeed, 1.0f)
+            // Keep a single pitch processor when switching to phone effects.
             spatialAudioProcessor.setPlaybackParams(clampedPitch)
+            mediaController?.playbackParameters = androidx.media3.common.PlaybackParameters(
+                clampedSpeed, spatialAudioProcessor.media3Pitch
+            )
             
             _playerState.update { 
                 it.copy(

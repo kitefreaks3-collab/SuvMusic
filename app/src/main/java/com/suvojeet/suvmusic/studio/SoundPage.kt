@@ -32,6 +32,7 @@ private fun Toggle(label: String, flow: Flow<Boolean>, update: suspend (Boolean)
 internal fun SoundPage(vm: PlayerViewModel, settings: SessionManager, openEq: () -> Unit, openDevices: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val phone by settings.phoneEffectsFlow.collectAsStateWithLifecycle(initialValue = settings.isEdgeNeo)
     val wifi by settings.wifiAudioQualityFlow.collectAsStateWithLifecycle(initialValue = AudioQuality.HIGH)
     val mobile by settings.mobileAudioQualityFlow.collectAsStateWithLifecycle(initialValue = AudioQuality.AUTO)
     val fade by settings.crossfadeMsFlow.collectAsStateWithLifecycle(initialValue = 0)
@@ -46,8 +47,9 @@ internal fun SoundPage(vm: PlayerViewModel, settings: SessionManager, openEq: ()
     ColumnPage {
         Heading(if (settings.isEdgeNeo) "Edge 50 Neo" else "Playback profile",
             "Current source · $format. Quality choices apply to new streams. Your source and device determine the actual output.")
+        PhoneAudioCard(phone, { scope.launch { settings.setPhoneEffects(it) } })
         Row {
-            TextButton(openEq) { Text("Equalizer") }
+            if (!phone) TextButton(openEq) { Text("Equalizer") }
             TextButton(onClick = {
                 val shown = android.os.Build.VERSION.SDK_INT >= 34 && runCatching {
                     android.media.MediaRouter2.getInstance(context).showSystemOutputSwitcher()
@@ -81,7 +83,7 @@ internal fun SoundPage(vm: PlayerViewModel, settings: SessionManager, openEq: ()
         OutlinedButton({ vm.setPlaybackParameters(1f, 1f) }) { Text("Reset speed and pitch") }
         HorizontalDivider()
         Heading("Listening controls", "Keep haptics and animated artwork off to save battery. DJ introductions follow the Bluetooth-only setting.")
-        Toggle("Spatial audio (Audio AR)", settings.audioArEnabledFlow, settings::setAudioArEnabled)
+        if (!phone) Toggle("Spatial audio (Audio AR)", settings.audioArEnabledFlow, settings::setAudioArEnabled)
         Toggle("Music haptics", settings.musicHapticsEnabledFlow, settings::setMusicHapticsEnabled)
         Toggle("Animated player background", settings.playerAnimatedBackgroundFlow, settings::setPlayerAnimatedBackground)
         Toggle("Announce each track", settings.speakSongDetailsEnabledFlow, settings::setSpeakSongDetailsEnabled)

@@ -977,7 +977,15 @@ fun BoxScope.OverlaysContent(
     )
 
     if (activeOverlay is PlayerOverlay.Equalizer) {
-        com.suvojeet.suvmusic.ui.components.EqualizerSheet(
+        val phone by sessionManager.phoneEffectsFlow.collectAsStateWithLifecycle(initialValue = sessionManager.isEdgeNeo)
+        if (phone) {
+            ModalBottomSheet(onDismissRequest = { onOverlayChange(PlayerOverlay.None) }) {
+                com.suvojeet.suvmusic.studio.PhoneAudioCard(
+                    phone, { coroutineScope.launch { sessionManager.setPhoneEffects(it) } },
+                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 24.dp)
+                )
+            }
+        } else com.suvojeet.suvmusic.ui.components.EqualizerSheet(
             isVisible = true, onDismiss = { onOverlayChange(PlayerOverlay.None) }, dominantColor = dominantColors.accent, 
             onEnabledChange = { playerViewModel.setEqEnabled(it) }, onBandChange = { b, g -> playerViewModel.setEqBandGain(b, g) }, 
             onBandsChange = { playerViewModel.setEqBands(it) }, onPreampChange = { playerViewModel.setEqPreamp(it) }, 
