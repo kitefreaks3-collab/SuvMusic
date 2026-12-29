@@ -306,6 +306,9 @@ private fun YTMusicPortraitContent(
                 isSwitchingSource = playbackInfo.isSwitchingSource,
                 onSwitchAudioSource = actions.onSwitchAudioSource
             )
+            if (song != null && !isFullScreen) {
+                com.suvojeet.suvmusic.studio.PlayerShortcuts(actions.onStudio)
+            }
 
             Spacer(modifier = Modifier.weight(if (isVeryShort) 0.1f else 0.15f))
 
@@ -466,6 +469,9 @@ private fun YTMusicLandscapeContent(
                 isSwitchingSource = playbackInfo.isSwitchingSource,
                 onSwitchAudioSource = actions.onSwitchAudioSource
             )
+            if (song != null && !isFullScreen) {
+                com.suvojeet.suvmusic.studio.PlayerShortcuts(actions.onStudio)
+            }
             Spacer(modifier = Modifier.height(16.dp))
 
             SeekbarSection(combinedLoading, dominantColors, progressProvider, playbackInfo.isPlaying, actions, durationProvider, currentSeekbarStyle, onSeekbarStyleChange, sponsorSegments)

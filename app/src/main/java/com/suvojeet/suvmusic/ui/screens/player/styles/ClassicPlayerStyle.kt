@@ -253,6 +253,9 @@ private fun ClassicPortraitContent(
                 isSwitchingSource = playbackInfo.isSwitchingSource,
                 onSwitchAudioSource = actions.onSwitchAudioSource
             )
+            if (song != null && !isFullScreen) {
+                com.suvojeet.suvmusic.studio.PlayerShortcuts(actions.onStudio)
+            }
 
             Spacer(modifier = Modifier.height(if (isVeryShort) 4.dp else 8.dp))
 
@@ -335,6 +338,9 @@ private fun ClassicLandscapeContent(
                 isSwitchingSource = playbackInfo.isSwitchingSource,
                 onSwitchAudioSource = actions.onSwitchAudioSource
             )
+            if (song != null && !isFullScreen) {
+                com.suvojeet.suvmusic.studio.PlayerShortcuts(actions.onStudio)
+            }
             Spacer(modifier = Modifier.height(16.dp))
             
             SeekbarSection(combinedLoading, dominantColors, progressProvider, playbackInfo.isPlaying, actions, durationProvider, currentSeekbarStyle, { }, sponsorSegments, false)

@@ -1088,7 +1088,7 @@ private fun PlaybackNavigationItem(
 ) {
     ListItem(
         headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
-        supportingContent = subtitle?.let { { Text(it, maxLines = 1) } },
+        supportingContent = subtitle?.let { { Text(it) } },
         leadingContent = {
             Box(
                 modifier = Modifier

@@ -45,9 +45,10 @@ internal fun Heading(title: String, hint: String = "") {
         color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Choices(options: List<String>, selected: String, empty: String = "All", change: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (option in options) FilterChip(selected = selected == option, onClick = { change(option) },
             label = { Text(option.ifBlank { empty }) })
     }
@@ -61,15 +62,15 @@ internal fun ColumnPage(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 internal fun StudioDialog(
-    vm: PlayerViewModel, song: Song, settings: SessionManager,
+    vm: PlayerViewModel, song: Song, settings: SessionManager, start: StudioShortcut,
     close: () -> Unit, openRoom: () -> Unit, openEq: () -> Unit, openDevices: () -> Unit
 ) {
     val context = LocalContext.current
     val deps = remember { bridge(context.applicationContext) }
     val state by vm.playbackInfo.collectAsStateWithLifecycle()
     val mixer = remember { StudioMix(deps) }
-    val mixState = remember { MixEditor() }
-    StudioShell(song, state.isPlaying, vm::togglePlayPause, vm::seekToNext, close, openRoom) { tab ->
+    val mixState = remember(start) { MixEditor().apply { if (start == StudioShortcut.BLEND) source = Source.BLEND } }
+    StudioShell(song, state.isPlaying, vm::togglePlayPause, vm::seekToNext, close, openRoom, start.tab) { tab ->
         when (tab) {
             0 -> MixPage(vm, mixer, mixState, deps, settings)
             1 -> SingPage(vm, song, deps.spatialAudioProcessor())
@@ -82,9 +83,9 @@ internal fun StudioDialog(
 @Composable
 internal fun StudioShell(
     song: Song, playing: Boolean, playPause: () -> Unit, next: () -> Unit,
-    close: () -> Unit, openRoom: () -> Unit, page: @Composable (Int) -> Unit
+    close: () -> Unit, openRoom: () -> Unit, initialTab: Int = 0, page: @Composable (Int) -> Unit
 ) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab) }
     val labels = listOf("Mix", "Sing", "Moments", "Sound")
     val icons = listOf(Icons.Default.AutoAwesome, Icons.Default.Mic, Icons.Default.Bookmarks, Icons.Default.Tune)
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {

@@ -1,5 +1,6 @@
 package com.suvojeet.suvmusic.ui.screens.player
 
+import com.suvojeet.suvmusic.studio.StudioShortcut
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -156,7 +157,8 @@ data class PlayerScreenActions(
     val onPlayRelated: (com.suvojeet.suvmusic.core.model.Song) -> Unit,
     val onOpenSongInfo: (com.suvojeet.suvmusic.core.model.Song) -> Unit = {},
     val onClearQueue: () -> Unit = {},
-    val onSwitchAudioSource: () -> Unit = {}
+    val onSwitchAudioSource: () -> Unit = {},
+    val onStudio: (StudioShortcut) -> Unit = {}
 )
 
 /**
@@ -342,6 +344,10 @@ fun PlayerScreen(
 
     var activeOverlay by remember { mutableStateOf<PlayerOverlay>(PlayerOverlay.None) }
     
+    val playerActions = remember(actions) {
+        actions.copy(onStudio = { activeOverlay = PlayerOverlay.Studio(it) })
+    }
+
     // Sync navigator with activeOverlay for adaptive layouts
     LaunchedEffect(activeOverlay) {
         if (isExpanded) {
@@ -474,7 +480,7 @@ fun PlayerScreen(
                             YTMusicPlayerStyle(
                                 song, playerState, playbackInfo, dominantColors, currentArtworkShape, currentArtworkSize,
                                 currentSeekbarStyle, sponsorSegments, audioArEnabled, rotatingVinylAnimationEnabled,
-                                player, isFullScreen, isCompactHeight, useWideLayout, actions,
+                                player, isFullScreen, isCompactHeight, useWideLayout, playerActions,
                                 onShowActions = { activeOverlay = PlayerOverlay.Actions(song!!) },
                                 onShowQueue = { activeOverlay = PlayerOverlay.Queue },
                                 onShowLyrics = { activeOverlay = PlayerOverlay.Lyrics },
@@ -504,7 +510,7 @@ fun PlayerScreen(
                             LiquidGlassPlayerStyle(
                                 song, playerState, playbackInfo, dominantColors, currentArtworkShape, currentArtworkSize,
                                 currentSeekbarStyle, sponsorSegments, audioArEnabled, rotatingVinylAnimationEnabled,
-                                player, isFullScreen, isCompactHeight, useWideLayout, actions,
+                                player, isFullScreen, isCompactHeight, useWideLayout, playerActions,
                                 onShowActions = { activeOverlay = PlayerOverlay.Actions(song!!) },
                                 onShowQueue = { activeOverlay = PlayerOverlay.Queue },
                                 onShowLyrics = { activeOverlay = PlayerOverlay.Lyrics },
@@ -537,7 +543,7 @@ fun PlayerScreen(
                             ClassicPlayerStyle(
                                 song, playerState, playbackInfo, dominantColors, currentArtworkShape, currentArtworkSize,
                                 currentSeekbarStyle, sponsorSegments, audioArEnabled, rotatingVinylAnimationEnabled,
-                                player, isFullScreen, isCompactHeight, useWideLayout, actions,
+                                player, isFullScreen, isCompactHeight, useWideLayout, playerActions,
                                 onShowActions = { activeOverlay = PlayerOverlay.Actions(song!!) },
                                 onShowQueue = { activeOverlay = PlayerOverlay.Queue },
                                 onShowLyrics = { activeOverlay = PlayerOverlay.Lyrics },
@@ -923,9 +929,9 @@ fun BoxScope.OverlaysContent(
         }
     }
 
-    if (activeOverlay == PlayerOverlay.Studio && song != null) {
+    if (activeOverlay is PlayerOverlay.Studio && song != null) {
         com.suvojeet.suvmusic.studio.StudioDialog(
-            playerViewModel, song, sessionManager,
+            playerViewModel, song, sessionManager, start = activeOverlay.start,
             close = { onOverlayChange(PlayerOverlay.None) },
             openRoom = { onOverlayChange(PlayerOverlay.None); actions.onListenTogetherClick() },
             openEq = { onOverlayChange(PlayerOverlay.Equalizer) },
@@ -938,7 +944,7 @@ fun BoxScope.OverlaysContent(
     if (menuSong != null) {
         SongActionsSheet(
             song = menuSong, isVisible = activeOverlay is PlayerOverlay.Actions,
-            onStudio = { onOverlayChange(PlayerOverlay.Studio) },
+            onStudio = { onOverlayChange(PlayerOverlay.Studio()) },
             onDismiss = {
                 val overlay = currentOverlay
                 if (overlay is PlayerOverlay.Actions) {

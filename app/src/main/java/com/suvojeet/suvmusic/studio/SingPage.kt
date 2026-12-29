@@ -47,6 +47,10 @@ private suspend fun translate(lines: List<LyricsLine>, from: String, to: String)
     } finally { client.close() }
 }
 
+// Item 0 is the controls, item 1 the pinned toolbar. Keep the highlighted line below it.
+private fun androidx.compose.foundation.lazy.LazyListState.stickyHeight() =
+    layoutInfo.visibleItemsInfo.firstOrNull { it.index == 1 }?.size ?: 0
+
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 internal fun SingPage(vm: PlayerViewModel, song: Song, dsp: SpatialAudioProcessor) {
@@ -92,7 +96,7 @@ internal fun SingPage(vm: PlayerViewModel, song: Song, dsp: SpatialAudioProcesso
     LaunchedEffect(active, follow, lines) {
         if (follow && active >= 0 && active in lines.indices) {
             // Leave the controls reachable until the singer scrolls to the lyrics.
-            if (scroll.firstVisibleItemIndex >= 1) scroll.animateScrollToItem(active + 1)
+            if (scroll.firstVisibleItemIndex >= 1) scroll.animateScrollToItem(active + 2, -scroll.stickyHeight())
         }
     }
     LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(18.dp),
@@ -106,7 +110,7 @@ internal fun SingPage(vm: PlayerViewModel, song: Song, dsp: SpatialAudioProcesso
                     0 -> "Original"; 45 -> "Light"; 90 -> "Strong"; else -> ""
                 }) { reduction = when (it) { "Light" -> 45f; "Strong" -> 90f; else -> 0f } }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(duet, { duet = !duet }, label = { Text("Alternate lines") })
+                    FilterChip(duet, { duet = !duet }, label = { Text("Duet · A / B") })
                     Spacer(Modifier.width(8.dp))
                     FilterChip(follow, { follow = !follow }, label = { Text("Follow") }, enabled = timed)
                 }
@@ -124,7 +128,7 @@ internal fun SingPage(vm: PlayerViewModel, song: Song, dsp: SpatialAudioProcesso
                 else if (timed) {
                     FilledTonalButton(onClick = {
                         follow = true
-                        scope.launch { scroll.animateScrollToItem(active.coerceAtLeast(0) + 1) }
+                        scope.launch { scroll.animateScrollToItem(active.coerceAtLeast(0) + 2, -scroll.stickyHeight()) }
                     }) { Text("Follow current line") }
                     Text("Tap a line to seek. Choose Browse to scroll freely.", style = MaterialTheme.typography.bodySmall)
                 }
