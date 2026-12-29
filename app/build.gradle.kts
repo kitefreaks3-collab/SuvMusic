@@ -20,7 +20,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 48
-        versionName = "2.6.9.0"
+        versionName = "2.6.9.0-studio"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
@@ -70,7 +70,7 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
-            applicationIdSuffix = ".ayushdev"
+            applicationIdSuffix = ".studio"
         }
         release {
             isMinifyEnabled = true
@@ -300,4 +300,12 @@ dependencies {
     // is :composeApp building the Android app directly; until then this
     // dep lets :app delegate one screen at a time to commonMain.
     implementation(project(":composeApp"))
+}
+
+// The existing debug workflow invokes assembleDebug. Gate the Studio artifact
+// on unit tests without making local incremental Android Studio builds slower.
+if (providers.environmentVariable("GITHUB_ACTIONS").orNull == "true") {
+    tasks.matching { it.name == "assembleDebug" }.configureEach {
+        dependsOn("testDebugUnitTest")
+    }
 }

@@ -15,6 +15,19 @@ class SpatialAudioProcessor @Inject constructor(
     private val audioARManager: AudioARManager
 ) : BaseAudioProcessor() {
 
+    private val reducer = com.suvojeet.suvmusic.studio.CenterReducer()
+    private val reduceCenter = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val karaokeActive: kotlinx.coroutines.flow.StateFlow<Boolean> = reduceCenter
+    @Volatile private var reduction = 0
+    fun setCenterReduction(percent: Int) {
+        reduction = percent.coerceIn(0, 100)
+        reduceCenter.value = reduction > 0
+    }
+
+    override fun onFlush() {
+        reducer.reset()
+    }
+
     private var directNativeBuffer: ByteBuffer? = null
     private var azimuth = 0f
     private var elevation = 0f
@@ -258,6 +271,9 @@ class SpatialAudioProcessor @Inject constructor(
             return
         }
         outBuffer.flip()
+
+        // Run before the native spatializer changes the stereo image.
+        reducer.process(outBuffer, channelCount, sampleRate, reduction)
 
         // 3. Process with Native JNI if effects are active
         val effectsActive = isSpatialEnabled || isLimiterEnabled || (isCrossfeedEnabled && !isSpatialEnabled) || currentPitch != 1.0f

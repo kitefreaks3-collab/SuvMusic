@@ -2313,22 +2313,23 @@ class SessionManager @Inject constructor(
         }
     }
 
-    // Default mobile streaming quality is High (320 kbps under HQ Audio) — the
-    // same default as Wi-Fi, so both networks stream at the highest quality
-    // out of the box.
+    // Keep existing user choices. On the Edge 50 Neo start with adaptive
+    // streaming on metered mobile data, retaining High on Wi-Fi.
+    val isEdgeNeo = android.os.Build.MODEL.orEmpty().contains("edge 50 neo", ignoreCase = true)
+    private val mobileDefault = if (isEdgeNeo) AudioQuality.AUTO else AudioQuality.HIGH
     suspend fun getMobileAudioQuality(): AudioQuality {
         val qualityName = context.dataStore.data.first()[MOBILE_AUDIO_QUALITY_KEY]
             ?: context.dataStore.data.first()[AUDIO_QUALITY_KEY]
         return qualityName?.let {
             try { AudioQuality.valueOf(it) } catch (e: Exception) { AudioQuality.HIGH }
-        } ?: AudioQuality.HIGH
+        } ?: mobileDefault
     }
 
     val mobileAudioQualityFlow: Flow<AudioQuality> = context.dataStore.data.map { preferences ->
         val qualityName = preferences[MOBILE_AUDIO_QUALITY_KEY] ?: preferences[AUDIO_QUALITY_KEY]
         qualityName?.let {
             try { AudioQuality.valueOf(it) } catch (e: Exception) { AudioQuality.HIGH }
-        } ?: AudioQuality.HIGH
+        } ?: mobileDefault
     }
 
     suspend fun setMobileAudioQuality(quality: AudioQuality) {
@@ -2346,12 +2347,13 @@ class SessionManager @Inject constructor(
     }
 
     val audioQualityFlow: Flow<AudioQuality> = context.dataStore.data.map { preferences ->
-        val key = if (isOnWifi()) WIFI_AUDIO_QUALITY_KEY else MOBILE_AUDIO_QUALITY_KEY
+        val wifi = isOnWifi()
+        val key = if (wifi) WIFI_AUDIO_QUALITY_KEY else MOBILE_AUDIO_QUALITY_KEY
         val fallbackKey = AUDIO_QUALITY_KEY
         val qualityName = preferences[key] ?: preferences[fallbackKey]
         qualityName?.let {
             try { AudioQuality.valueOf(it) } catch (e: Exception) { AudioQuality.HIGH }
-        } ?: AudioQuality.HIGH
+        } ?: if (wifi) AudioQuality.HIGH else mobileDefault
     }
 
     suspend fun setAudioQuality(quality: AudioQuality) {

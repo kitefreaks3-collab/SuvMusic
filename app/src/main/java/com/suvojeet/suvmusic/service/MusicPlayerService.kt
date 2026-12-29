@@ -662,7 +662,9 @@ class MusicPlayerService : MediaLibraryService() {
                 sessionManager.volumeBoostEnabledFlow,
                 sessionManager.volumeBoostAmountFlow,
                 sessionManager.audioArEnabledFlow,
-                sessionManager.audioOffloadEnabledFlow,
+                kotlinx.coroutines.flow.combine(
+                    sessionManager.audioOffloadEnabledFlow, spatialAudioProcessor.karaokeActive
+                ) { allowed, karaoke -> allowed && !karaoke },
             ) { norm, boost, amount, ar, offload ->
                 AudioEffectsState(
                     normEnabled = norm,
