@@ -923,11 +923,22 @@ fun BoxScope.OverlaysContent(
         }
     }
 
+    if (activeOverlay == PlayerOverlay.Studio && song != null) {
+        com.suvojeet.suvmusic.studio.StudioDialog(
+            playerViewModel, song, sessionManager,
+            close = { onOverlayChange(PlayerOverlay.None) },
+            openRoom = { onOverlayChange(PlayerOverlay.None); actions.onListenTogetherClick() },
+            openEq = { onOverlayChange(PlayerOverlay.Equalizer) },
+            openDevices = { onOverlayChange(PlayerOverlay.OutputDevice) }
+        )
+    }
+
     // Other Sheets (Always modal/floating)
     val menuSong = (activeOverlay as? PlayerOverlay.Actions)?.targetSong ?: song
     if (menuSong != null) {
         SongActionsSheet(
             song = menuSong, isVisible = activeOverlay is PlayerOverlay.Actions,
+            onStudio = { onOverlayChange(PlayerOverlay.Studio) },
             onDismiss = {
                 val overlay = currentOverlay
                 if (overlay is PlayerOverlay.Actions) {

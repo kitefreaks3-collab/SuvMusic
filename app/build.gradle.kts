@@ -250,6 +250,8 @@ dependencies {
     
     // Gson
     implementation(libs.gson)
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation(libs.kotlinx.coroutines.play.services)
 
     // Material
     implementation(libs.google.material)

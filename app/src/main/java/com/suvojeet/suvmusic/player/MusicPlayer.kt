@@ -97,6 +97,13 @@ class MusicPlayer @Inject constructor(
     private var preloadedTimestamp: Long = 0L
     private var preloadJob: Job? = null
     private var ttsVolumeJob: Job? = null
+    private data class StudioIntro(val id: String, val text: String, val expires: Long)
+    private val pendingIntro = java.util.concurrent.atomic.AtomicReference<StudioIntro?>(null)
+    fun prepareStudioIntro(songId: String, text: String) {
+        pendingIntro.set(if (text.isBlank()) null else
+            StudioIntro(songId, text.take(160), android.os.SystemClock.elapsedRealtime() + 30000))
+    }
+
     private var announceDebounceJob: Job? = null
 
     
@@ -314,7 +321,7 @@ class MusicPlayer @Inject constructor(
      * music-player volume during the announcement and reliably restores it on
      * completion (or error). Volume + ducking come from user settings.
      */
-    private fun announceCurrentSong(title: String, artist: String) {
+    private fun announceCurrentSong(title: String, artist: String, intro: String? = null) {
         // Cancel any pending announcement (debounce window) and stop any TTS that's
         // already speaking. This prevents the "skip 5 songs, hear 5 announcements"
         // bug: rapid transitions now only announce the song the user settles on.
@@ -349,7 +356,7 @@ class MusicPlayer @Inject constructor(
                     try { controller?.volume = duckVolume } catch (_: Exception) {}
 
                     ttsManager.speak(
-                        text = "Now playing $title by $artist",
+                        text = intro ?: "Now playing $title by $artist",
                         volume = ttsVolume,
                         onDone = { restoreOnce() },
                         onError = { restoreOnce() },
@@ -1026,11 +1033,14 @@ class MusicPlayer @Inject constructor(
                         // gating come from settings; the announcement runs through
                         // STREAM_MUSIC + media AudioAttributes so it routes to
                         // Bluetooth A2DP / BLE headsets correctly.
-                        if (sessionManager.isSpeakSongDetailsEnabled()) {
+                        val intro = pendingIntro.getAndSet(null)?.takeIf {
+                            it.id == song.id && it.expires >= android.os.SystemClock.elapsedRealtime()
+                        }?.text
+                        if (intro != null || sessionManager.isSpeakSongDetailsEnabled()) {
                             val bluetoothOnly = sessionManager.isAnnounceBluetoothOnly()
                             val isBluetoothActive = isBluetoothOutputActive()
                             if (!bluetoothOnly || isBluetoothActive) {
-                                announceCurrentSong(song.title, song.artist)
+                                announceCurrentSong(song.title, song.artist, intro)
                             }
                         }
                         

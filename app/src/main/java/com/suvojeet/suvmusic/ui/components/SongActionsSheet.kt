@@ -64,7 +64,8 @@ fun SongActionsSheet(
     isCurrentlyPlaying: Boolean = false,
     showShare: Boolean = true,
     dominantColors: DominantColors? = null,
-    isDarkTheme: Boolean = androidx.compose.foundation.isSystemInDarkTheme()
+    isDarkTheme: Boolean = androidx.compose.foundation.isSystemInDarkTheme(),
+    onStudio: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -221,6 +222,9 @@ fun SongActionsSheet(
                     
                     if (!isFromQueue && !isCurrentlyPlaying) {
                         ModernActionItem(Icons.Default.AddToQueue, "Add to Queue", contentColor, { handleAction(onAddToQueue) })
+                    }
+                    if (isCurrentlyPlaying && onStudio != null) {
+                        ModernActionItem(Icons.Default.GraphicEq, "Music Studio", contentColor, { handleAction(onStudio) })
                     }
                     ModernActionItem(Icons.Default.Radio, "Start Radio", contentColor, { handleAction(onStartRadio) })
                     ModernActionItem(Icons.Default.Group, "Listen Together", contentColor, { handleAction(onListenTogether) })

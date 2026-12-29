@@ -10,6 +10,7 @@ import com.suvojeet.suvmusic.core.model.Song
 sealed interface PlayerOverlay {
     data object None : PlayerOverlay
     data object Queue : PlayerOverlay
+    data object Studio : PlayerOverlay
     data object Lyrics : PlayerOverlay
     data object Related : PlayerOverlay
     data class Actions(val targetSong: Song? = null, val fromQueue: Boolean = false, val fromRelated: Boolean = false) : PlayerOverlay
