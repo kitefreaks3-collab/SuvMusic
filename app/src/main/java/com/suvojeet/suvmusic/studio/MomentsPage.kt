@@ -122,6 +122,16 @@ internal fun MomentsPage(
                 TextButton({ prefs.edit().remove("pdf:${song.id}").apply(); booklet = null }) { Text("Detach") }
             }
         }
+        Heading("Caller tune", "Jio customers can use MyJio to preview and set available songs.")
+        OutlinedButton({
+            val myJio = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage("com.jio.myjio")
+            runCatching { context.startActivity(myJio) }.onFailure {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
+                        "https://www.jio.com/help/faq/mobile/services/jiotunes/how-do-i-activate-jiotunes-on-my-smartphone/")))
+                }.onFailure { context.notice("Install MyJio or use JioSaavn to set a caller tune") }
+            }
+        }) { Text("Open MyJio or activation guide") }
         Heading("Find this recording", "Search by title and artist. Results can vary by service.")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val query = Uri.encode(song.title + " " + song.artist)

@@ -48,7 +48,12 @@ internal fun SoundPage(vm: PlayerViewModel, settings: SessionManager, openEq: ()
             "Current source · $format. Quality choices apply to new streams. Your source and device determine the actual output.")
         Row {
             TextButton(openEq) { Text("Equalizer") }
-            TextButton(openDevices) { Text("Output") }
+            TextButton(onClick = {
+                val shown = android.os.Build.VERSION.SDK_INT >= 34 && runCatching {
+                    android.media.MediaRouter2.getInstance(context).showSystemOutputSwitcher()
+                }.getOrDefault(false)
+                if (!shown) openDevices()
+            }) { Text("Output") }
             TextButton({ selectFile.launch(arrayOf("audio/*")) }) { Text("Open audio") }
         }
         Text("Wi-Fi")
@@ -81,5 +86,7 @@ internal fun SoundPage(vm: PlayerViewModel, settings: SessionManager, openEq: ()
         Toggle("Animated player background", settings.playerAnimatedBackgroundFlow, settings::setPlayerAnimatedBackground)
         Toggle("Announce each track", settings.speakSongDetailsEnabledFlow, settings::setSpeakSongDetailsEnabled)
         Toggle("Speak only on Bluetooth", settings.announceBluetoothOnlyFlow, settings::setAnnounceBluetoothOnly)
+        HorizontalDivider()
+        FileTools()
     }
 }

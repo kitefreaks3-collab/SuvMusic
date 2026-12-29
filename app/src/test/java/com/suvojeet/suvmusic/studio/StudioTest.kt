@@ -21,6 +21,7 @@ class StudioTest {
         assertFalse(languageMatches("গান", "Tamil"))
     }
 
+    @Test fun waveLab() = WaveChecks.main(emptyArray())
     @Test fun centreReducer() = CenterChecks.main(emptyArray())
     @Test fun mixes() = MixChecks.main(emptyArray())
 }

@@ -23,6 +23,7 @@ import com.suvojeet.suvmusic.providers.lyrics.LyricsLine
 import com.suvojeet.suvmusic.ui.viewmodel.PlayerViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -87,8 +88,12 @@ internal fun SingPage(vm: PlayerViewModel, song: Song, dsp: SpatialAudioProcesso
         }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = -1)
     val scroll = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     LaunchedEffect(active, follow, lines) {
-        if (follow && active >= 0 && active in lines.indices) scroll.animateScrollToItem(active + 2)
+        if (follow && active >= 0 && active in lines.indices) {
+            // Leave the controls reachable until the singer scrolls to the lyrics.
+            if (scroll.firstVisibleItemIndex >= 1) scroll.animateScrollToItem(active + 1)
+        }
     }
     LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -116,13 +121,23 @@ internal fun SingPage(vm: PlayerViewModel, song: Song, dsp: SpatialAudioProcesso
                 }
                 if (message.isNotBlank()) Text(message)
                 if (lines.isEmpty()) Text(if (pending) "Looking for lyrics…" else "No lyrics available. Try another source or import an LRC file in Lyrics.")
-                else if (timed) Text("Tap a line to seek. Turn off Follow to browse.", style = MaterialTheme.typography.bodySmall)
+                else if (timed) {
+                    FilledTonalButton(onClick = {
+                        follow = true
+                        scope.launch { scroll.animateScrollToItem(active.coerceAtLeast(0) + 1) }
+                    }) { Text("Follow current line") }
+                    Text("Tap a line to seek. Choose Browse to scroll freely.", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
         stickyHeader {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (duet) "A  /  B" else "Lyrics", Modifier.weight(1f))
+                    TextButton({
+                        follow = false
+                        scope.launch { scroll.animateScrollToItem(0) }
+                    }) { Text("Controls") }
+                    Spacer(Modifier.weight(1f))
                     TextButton({ follow = !follow }, enabled = timed) { Text(if (follow) "Browse" else "Follow") }
                     if (reduction > 0) TextButton({ reduction = 0f }) { Text("Restore vocals") }
                 }
