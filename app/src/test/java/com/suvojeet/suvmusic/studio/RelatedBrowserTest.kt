@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import com.suvojeet.suvmusic.core.model.Song
 import com.suvojeet.suvmusic.core.model.SongSource
+import com.suvojeet.suvmusic.data.SessionManager
 import com.suvojeet.suvmusic.player.RelatedPlaylist
 import com.suvojeet.suvmusic.ui.components.DominantColors
 import com.suvojeet.suvmusic.ui.components.SongActionsSheet
@@ -22,11 +23,17 @@ import com.suvojeet.suvmusic.ui.components.player.MiniPlayerHeight
 import com.suvojeet.suvmusic.ui.screens.player.PlayerOverlay
 import com.suvojeet.suvmusic.ui.screens.player.isBrowsingRelated
 import com.suvojeet.suvmusic.ui.screens.player.components.RelatedBrowser
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -41,6 +48,19 @@ class RelatedBrowserTest {
     private val current = mutableStateOf(tracks[0].copy(title = "Original song"))
     private var started: RelatedPlaylist? = null
     private var selected = emptyList<Song>()
+
+    // The real mini-player reads artwork settings from Koin. Use only the
+    // Robolectric application preferences, without booting the music service.
+    @Before fun bindPlayerSettings() {
+        val app = RuntimeEnvironment.getApplication()
+        startKoin {
+            modules(module { single { SessionManager(app) } })
+        }
+    }
+
+    @After fun releasePlayerSettings() {
+        stopKoin()
+    }
 
     private fun play(list: RelatedPlaylist) {
         started = list
