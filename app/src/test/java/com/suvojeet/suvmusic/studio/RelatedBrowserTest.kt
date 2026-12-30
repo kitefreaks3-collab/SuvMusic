@@ -25,12 +25,11 @@ import com.suvojeet.suvmusic.ui.screens.player.isBrowsingRelated
 import com.suvojeet.suvmusic.ui.screens.player.components.RelatedBrowser
 import org.junit.After
 import org.junit.Assert.*
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.koin.core.context.startKoin
-import org.koin.core.context.stopKoin
+import org.koin.compose.KoinIsolatedContext
+import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -49,17 +48,14 @@ class RelatedBrowserTest {
     private var started: RelatedPlaylist? = null
     private var selected = emptyList<Song>()
 
-    // The real mini-player reads artwork settings from Koin. Use only the
-    // Robolectric application preferences, without booting the music service.
-    @Before fun bindPlayerSettings() {
-        val app = RuntimeEnvironment.getApplication()
-        startKoin {
-            modules(module { single { SessionManager(app) } })
-        }
+    // Compose can cache a global default scope between Robolectric tests.
+    // Give each composition its own app and real artwork preferences.
+    private val playerSettings = koinApplication {
+        modules(module { single { SessionManager(RuntimeEnvironment.getApplication()) } })
     }
 
     @After fun releasePlayerSettings() {
-        stopKoin()
+        playerSettings.close()
     }
 
     private fun play(list: RelatedPlaylist) {
@@ -82,15 +78,17 @@ class RelatedBrowserTest {
                             onClose = { fail("Playing music must not dismiss the list") },
                             dominantColors = DominantColors(), isDarkTheme = false
                         ) {
-                            CollapsedMiniPlayer(
-                                song = current.value, isPlaying = playing.value,
-                                dominantColors = DominantColors(), progressProvider = { 0.25f },
-                                onPlayPause = { playing.value = !playing.value },
-                                onNext = { current.value = tracks[4] },
-                                onClose = { fail("Unexpected stop") },
-                                onTap = { overlay.value = PlayerOverlay.None },
-                                modifier = Modifier.height(MiniPlayerHeight).testTag("mini")
-                            )
+                            KoinIsolatedContext(playerSettings) {
+                                CollapsedMiniPlayer(
+                                    song = current.value, isPlaying = playing.value,
+                                    dominantColors = DominantColors(), progressProvider = { 0.25f },
+                                    onPlayPause = { playing.value = !playing.value },
+                                    onNext = { current.value = tracks[4] },
+                                    onClose = { fail("Unexpected stop") },
+                                    onTap = { overlay.value = PlayerOverlay.None },
+                                    modifier = Modifier.height(MiniPlayerHeight).testTag("mini")
+                                )
+                            }
                         }
                     } else {
                         Text("Full player")
