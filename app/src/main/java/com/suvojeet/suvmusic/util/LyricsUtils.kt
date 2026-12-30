@@ -42,7 +42,7 @@ object LyricsUtils {
         if (lrcContent.isBlank()) return emptyList()
         val out = mutableListOf<LyricsLine>()
 
-        for (rawLine in lrcContent.split('\n')) {
+        for (rawLine in LyricBreaks.beforeParse(lrcContent).split('\n')) {
             val line = rawLine.trim().trimStart('﻿')
             if (line.isEmpty()) continue
 

@@ -920,7 +920,7 @@ private fun SettingsNavigationItem(
                 }
             }
         },
-        supportingContent = subtitle?.let { { Text(it, maxLines = 1) } },
+        supportingContent = subtitle?.let { { Text(it) } },
         leadingContent = {
             Box(
                 modifier = Modifier

@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.suvojeet.suvmusic.data.SessionManager
+import com.suvojeet.suvmusic.player.RelatedPlaylist
 import com.suvojeet.suvmusic.core.model.DownloadState
 import com.suvojeet.suvmusic.core.model.OutputDevice
 import com.suvojeet.suvmusic.core.model.PlayerState
@@ -159,14 +160,12 @@ class PlayerViewModel @Inject constructor(
     )
     val enabledLyricsProviders: StateFlow<Map<LyricsProviderType, Boolean>> = _enabledLyricsProviders.asStateFlow()
 
+    private var relatedFetch: Job? = null
     private val _relatedSongsState = MutableStateFlow<List<Song>>(emptyList())
     val relatedSongsState: StateFlow<List<Song>> = _relatedSongsState.asStateFlow()
 
     private val _isFetchingRelated = MutableStateFlow(false)
     val isFetchingRelated: StateFlow<Boolean> = _isFetchingRelated.asStateFlow()
-
-    private val _selectedRelatedIndices = MutableStateFlow<Set<Int>>(emptySet())
-    val selectedRelatedIndices: StateFlow<Set<Int>> = _selectedRelatedIndices.asStateFlow()
 
     // UI Style Settings (Exposed as StateFlow to prevent flicker in PlayerScreen)
     val artworkShape: StateFlow<String> = sessionManager.artworkShapeFlow
@@ -224,6 +223,8 @@ class PlayerViewModel @Inject constructor(
     val loadingQueueMix: StateFlow<QueueMix?> = _loadingQueueMix.asStateFlow()
 
     private var queueMixJob: kotlinx.coroutines.Job? = null
+    private var queueSeedJob: Job? = null
+    private var autoplayJob: Job? = null
     private var untunedUpcoming: List<Song>? = null
 
     private val _isLoadingMoreSongs = MutableStateFlow(false)
@@ -430,6 +431,8 @@ class PlayerViewModel @Inject constructor(
                         updateDiscordPresence()
                     } else {
                         _lyricsState.value = null
+                        relatedFetch?.cancel()
+                        _isFetchingRelated.value = false
                         _relatedSongsState.value = emptyList()
                         updateDiscordPresence()
                     }
@@ -447,7 +450,8 @@ class PlayerViewModel @Inject constructor(
     }
     
     private fun fetchRelatedSongs(videoId: String) {
-        viewModelScope.launch {
+        relatedFetch?.cancel()
+        relatedFetch = viewModelScope.launch {
             _isFetchingRelated.value = true
             try {
                 val songs = if (playerState.value.currentSong?.source == SongSource.REMOTE) {
@@ -455,11 +459,15 @@ class PlayerViewModel @Inject constructor(
                 } else {
                     youTubeRepository.getRelatedSongs(videoId)
                 }
-                _relatedSongsState.value = songs
+                if (isActive && playerState.value.currentSong?.id == videoId) {
+                    _relatedSongsState.value = songs
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("PlayerViewModel", "Error fetching related songs", e)
             } finally {
-                _isFetchingRelated.value = false
+                if (isActive) _isFetchingRelated.value = false
             }
         }
     }
@@ -570,7 +578,22 @@ class PlayerViewModel @Inject constructor(
         }
     }
     
-    fun playSong(song: Song, queue: List<Song> = listOf(song), startIndex: Int = 0) {
+    /** Start only the displayed recommendations, including when there is just one. */
+    fun playRelated(playlist: RelatedPlaylist) {
+        if (listenTogetherManager.isInRoom && !listenTogetherManager.isHost) {
+            SnackbarUtil.showMessage("Only the host can change the queue")
+            return
+        }
+        clearQueueSelection()
+        prepareNewQueue(playlist.song)
+        musicPlayer.playRelated(playlist)
+    }
+
+    private fun prepareNewQueue(song: Song) {
+        if (fileOpenJob != null && fileOpenJob?.isCompleted != true) {
+            fileOpenJob?.cancel()
+            fileOpenJob = null
+        }
         resetQueueMix()
         // Reset radio base so Autoplay adapts to this new song
         radioBaseSongId = null
@@ -580,7 +603,10 @@ class PlayerViewModel @Inject constructor(
 
         // Notify recommendation engine of the new song context
         recommendationEngine.onSongPlayed(song)
+    }
 
+    fun playSong(song: Song, queue: List<Song> = listOf(song), startIndex: Int = 0) {
+        prepareNewQueue(song)
         musicPlayer.playSong(song, queue, startIndex)
 
         // When a single song is played standalone (i.e. NOT started from an album,
@@ -600,17 +626,19 @@ class PlayerViewModel @Inject constructor(
      * longer list in the meantime.
      */
     private fun autoGenerateQueueFor(seed: Song) {
-        viewModelScope.launch {
+        queueSeedJob = viewModelScope.launch {
             try {
                 val relatedSongs = smartQueueManager.buildRadioQueue(seedSong = seed)
                 val state = playerState.value
-                if (relatedSongs.isNotEmpty() &&
+                if (isActive && relatedSongs.isNotEmpty() &&
                     state.currentSong?.id == seed.id &&
                     state.queue.size <= 1
                 ) {
                     musicPlayer.replaceQueue(listOf(seed) + relatedSongs)
                     radioBaseSongId = smartQueueManager.lastSeedId ?: seed.id
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("PlayerViewModel", "Error auto-generating queue", e)
             }
@@ -737,6 +765,7 @@ class PlayerViewModel @Inject constructor(
                 val state = playerState.value
                 val history = state.queue.take(state.currentIndex.coerceAtLeast(0))
                 val songs = recommendationEngine.getQueueMix(seed, mix, history.mapTo(HashSet()) { it.id } + seed.id)
+                if (!isActive) return@launch
                 if (songs.isEmpty()) {
                     SnackbarUtil.showMessage("No ${mix.label} songs found for this track")
                 } else {
@@ -765,7 +794,16 @@ class PlayerViewModel @Inject constructor(
         musicPlayer.replaceQueue(history + current + upcoming.filter { it.id != current.id })
     }
 
+    // Results from a previous radio or AutoMix session must not overwrite a
+    // playlist the listener selected while a recommendation request was running.
+    private fun cancelRecommendations() {
+        queueSeedJob?.cancel()
+        autoplayJob?.cancel()
+        _isLoadingMoreSongs.value = false
+    }
+
     private fun resetQueueMix() {
+        cancelRecommendations()
         queueMixJob?.cancel()
         _loadingQueueMix.value = null
         _queueMix.value = QueueMix.ALL
@@ -934,7 +972,7 @@ class PlayerViewModel @Inject constructor(
      */
     fun startRadio(song: Song, initialQueue: List<Song>? = null) {
         resetQueueMix()
-        viewModelScope.launch {
+        queueSeedJob = viewModelScope.launch {
             _isRadioMode.value = true
             musicPlayer.updateRadioMode(true)
             radioBaseSongId = song.id
@@ -966,10 +1004,12 @@ class PlayerViewModel @Inject constructor(
                 )
                 
                 // Add recommendations to queue
-                if (radioSongs.isNotEmpty()) {
+                if (isActive && radioSongs.isNotEmpty()) {
                     musicPlayer.replaceQueue(listOf(song) + radioSongs)
                     radioBaseSongId = smartQueueManager.lastSeedId ?: song.id
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("PlayerViewModel", "Error starting radio", e)
             }
@@ -1017,7 +1057,7 @@ class PlayerViewModel @Inject constructor(
         val currentSong = state.currentSong ?: return
         
         _isLoadingMoreSongs.value = true
-        viewModelScope.launch {
+        autoplayJob = viewModelScope.launch {
             try {
                 val mix = _queueMix.value
                 val mixSongs = if (mix == QueueMix.ALL) {
@@ -1035,16 +1075,18 @@ class PlayerViewModel @Inject constructor(
                     )
                 }
                 
-                if (newSongs.isNotEmpty()) {
+                if (isActive && newSongs.isNotEmpty()) {
                     musicPlayer.addToQueue(newSongs)
                     radioBaseSongId = smartQueueManager.lastSeedId ?: currentSong.id
                 } else {
                     Log.w("PlayerViewModel", "SmartQueueManager could not find more songs")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("PlayerViewModel", "Error loading more autoplay songs", e)
             } finally {
-                _isLoadingMoreSongs.value = false
+                if (isActive) _isLoadingMoreSongs.value = false
             }
         }
     }
@@ -1057,6 +1099,7 @@ class PlayerViewModel @Inject constructor(
      * Stop radio mode and clear the endless queue behavior.
      */
     fun stopRadio() {
+        cancelRecommendations()
         _isRadioMode.value = false
         musicPlayer.updateRadioMode(false)
         radioBaseSongId = null
@@ -1107,78 +1150,51 @@ class PlayerViewModel @Inject constructor(
      * Play an audio file from a local URI (opened from external file manager).
      * Extracts metadata using MediaMetadataRetriever and creates a local Song.
      */
+    private var fileOpenJob: Job? = null
+
     fun playFromLocalUri(context: Context, uri: android.net.Uri) {
-        viewModelScope.launch {
+        fileOpenJob?.cancel()
+        val app = context.applicationContext
+        fileOpenJob = viewModelScope.launch {
             try {
-                // Take persistent permission if it's a content URI
-                if (uri.scheme == "content") {
+                val song = withContext(Dispatchers.IO) {
+                    if (uri.scheme == "content") {
+                        try {
+                            app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        } catch (_: SecurityException) {
+                            // An ACTION_VIEW sender might only grant temporary access.
+                        }
+                    }
+                    val reader = MediaMetadataRetriever()
                     try {
-                        context.contentResolver.takePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        reader.setDataSource(app, uri)
+                        Song.fromLocal(
+                            id = uri.toString().hashCode().toLong(),
+                            title = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                                ?: getFileNameFromUri(app, uri) ?: "Unknown Title",
+                            artist = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                                ?: reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                                ?: "Unknown Artist",
+                            album = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty(),
+                            duration = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                ?.toLongOrNull() ?: 0L,
+                            albumArtUri = null,
+                            contentUri = uri
                         )
-                    } catch (e: SecurityException) {
-                        // Permission might not be grantable, continue anyway
-                        Log.w("PlayerViewModel", "Could not take persistent permission: ${e.message}")
+                    } finally {
+                        reader.release()
                     }
                 }
-                
-                // Extract metadata from the audio file
-                val retriever = MediaMetadataRetriever()
-                try {
-                    retriever.setDataSource(context, uri)
-                    
-                    val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                        ?: getFileNameFromUri(context, uri)
-                        ?: "Unknown Title"
-                    
-                    val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                        ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
-                        ?: "Unknown Artist"
-                    
-                    val album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                        ?: ""
-                    
-                    val durationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    val duration = durationStr?.toLongOrNull() ?: 0L
-                    
-                    // Try to get album art
-                    val embeddedArt = retriever.embeddedPicture
-                    val albumArtUri: android.net.Uri? = if (embeddedArt != null) {
-                        // Create a temporary file for album art or use a content URI approach
-                        // For simplicity, we'll use the audio URI itself as a reference
-                        null // Album art will be extracted by Coil if needed
-                    } else {
-                        null
-                    }
-                    
-                    // Create a unique ID from the URI
-                    val songId = uri.toString().hashCode().toLong()
-                    
-                    val song = Song.fromLocal(
-                        id = songId,
-                        title = title,
-                        artist = artist,
-                        album = album,
-                        duration = duration,
-                        albumArtUri = albumArtUri,
-                        contentUri = uri
-                    )
-                    
-                    // Play the song
-                    playSong(song)
-                    
-                } finally {
-                    retriever.release()
-                }
-                
-            } catch (e: Exception) {
-                Log.e("PlayerViewModel", "Error playing local file", e)
-                e.printStackTrace()
+                fileOpenJob = null
+                playSong(song)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                SnackbarUtil.showError("Could not read this audio file. Check file access or try another track.")
             }
         }
     }
-    
+
     fun calibrateAudioAr() {
         audioARManager.calibrate()
     }
@@ -1650,28 +1666,5 @@ class PlayerViewModel @Inject constructor(
 
     fun toggleMultipleArtistsDialog(show: Boolean) {
         _showMultipleArtistsDialog.value = show
-    }
-
-    fun toggleRelatedSelection(index: Int) {
-        val current = _selectedRelatedIndices.value.toMutableSet()
-        if (current.contains(index)) {
-            current.remove(index)
-        } else {
-            current.add(index)
-        }
-        _selectedRelatedIndices.value = current
-    }
-
-    fun selectAllRelated() {
-        val allIndices = _relatedSongsState.value.indices.toSet()
-        _selectedRelatedIndices.value = if (_selectedRelatedIndices.value == allIndices) {
-            emptySet()
-        } else {
-            allIndices
-        }
-    }
-
-    fun clearRelatedSelection() {
-        _selectedRelatedIndices.value = emptySet()
     }
 }

@@ -13,6 +13,11 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,8 +34,54 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.suvojeet.suvmusic.core.model.Song
 import com.suvojeet.suvmusic.ui.components.DominantColors
-import com.suvojeet.suvmusic.ui.components.LoadingIndicator
+import com.suvojeet.suvmusic.player.RelatedPlaylist
 import com.suvojeet.suvmusic.ui.theme.SquircleShape
+
+/**
+ * One visit owns one list. A new track clears and refetches recommendations in
+ * the background. Keep the first populated list and its selection until exit,
+ * including while a row's menu is open. Reopening uses the latest results.
+ */
+@Composable
+internal fun RelatedBrowser(
+    relatedSongs: List<Song>,
+    isLoading: Boolean,
+    onAddToQueue: (List<Song>) -> Unit,
+    onAddToPlaylist: (List<Song>) -> Unit,
+    onPlay: (RelatedPlaylist) -> Unit,
+    onMoreClick: (RelatedPlaylist) -> Unit,
+    onClose: () -> Unit,
+    dominantColors: DominantColors,
+    isDarkTheme: Boolean,
+    miniPlayer: @Composable () -> Unit = {}
+) {
+    var snapshot by remember { mutableStateOf<List<Song>?>(null) }
+    val rows = snapshot ?: relatedSongs
+    if (snapshot == null && rows.isNotEmpty()) {
+        SideEffect { snapshot = rows.toList() }
+    }
+    var selected by remember { mutableStateOf(emptySet<Int>()) }
+    fun addSelection(add: (List<Song>) -> Unit) {
+        add(selected.sorted().mapNotNull { rows.getOrNull(it) })
+        selected = emptySet()
+    }
+
+    RelatedSheet(
+        isVisible = true, relatedSongs = rows, isLoading = isLoading && rows.isEmpty(),
+        selectedIndices = selected,
+        onToggleSelection = { index ->
+            selected = if (index in selected) selected - index else selected + index
+        },
+        onSelectAll = {
+            selected = if (selected.size == rows.size) emptySet() else rows.indices.toSet()
+        },
+        onClearSelection = { selected = emptySet() },
+        onAddSelectedToQueue = { addSelection(onAddToQueue) },
+        onAddSelectedToPlaylist = { addSelection(onAddToPlaylist) },
+        onPlay = onPlay, onMoreClick = onMoreClick, onClose = onClose,
+        dominantColors = dominantColors, isDarkTheme = isDarkTheme, miniPlayer = miniPlayer
+    )
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -44,11 +95,12 @@ fun RelatedSheet(
     onClearSelection: () -> Unit,
     onAddSelectedToQueue: () -> Unit,
     onAddSelectedToPlaylist: () -> Unit,
-    onSongClick: (Song) -> Unit,
-    onMoreClick: (Song) -> Unit,
+    onPlay: (RelatedPlaylist) -> Unit,
+    onMoreClick: (RelatedPlaylist) -> Unit,
     onClose: () -> Unit,
     dominantColors: DominantColors,
-    isDarkTheme: Boolean = androidx.compose.foundation.isSystemInDarkTheme()
+    isDarkTheme: Boolean = androidx.compose.foundation.isSystemInDarkTheme(),
+    miniPlayer: @Composable () -> Unit = {}
 ) {
     if (!isVisible) return
     
@@ -60,11 +112,8 @@ fun RelatedSheet(
     val secondaryContentColor = contentColor.copy(alpha = 0.6f)
     val glassArtwork = com.suvojeet.suvmusic.ui.components.glass.LocalGlassArtwork.current
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(backgroundColor)
-    ) {
+    // A surface also prevents taps on empty space reaching the player behind us.
+    Surface(modifier = Modifier.fillMaxSize(), color = backgroundColor) {
         // Related songs sit inside the player, so they get the player's own frosted
         // backdrop rather than a flat panel; without artwork it stays a plain tinted
         // surface.
@@ -119,13 +168,13 @@ fun RelatedSheet(
                     }
                     Row {
                         IconButton(onClick = onSelectAll) {
-                            Icon(Icons.Default.SelectAll, null, tint = contentColor)
+                            Icon(Icons.Default.SelectAll, "Select all", tint = contentColor)
                         }
                         IconButton(onClick = onAddSelectedToPlaylist) {
-                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, tint = contentColor)
+                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Add selection to playlist", tint = contentColor)
                         }
                         IconButton(onClick = onAddSelectedToQueue) {
-                            Icon(Icons.Default.Add, null, tint = contentColor)
+                            Icon(Icons.Default.Add, "Add selection to queue", tint = contentColor)
                         }
                     }
                 } else {
@@ -144,7 +193,7 @@ fun RelatedSheet(
             }
 
             if (isLoading && relatedSongs.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize().padding(bottom = 64.dp), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = dominantColors.accent, strokeWidth = 3.dp, modifier = Modifier.size(40.dp))
                         Spacer(modifier = Modifier.height(16.dp))
@@ -152,15 +201,50 @@ fun RelatedSheet(
                     }
                 }
             } else if (relatedSongs.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text("No related songs found", color = secondaryContentColor.copy(alpha = 0.5f))
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
-                    item {
+                    if (!isSelectionMode) {
+                        item(key = "related_playback") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = { RelatedPlaylist.from(relatedSongs)?.let(onPlay) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = contentColor, contentColor = backgroundColor
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Play all")
+                                }
+                                FilledTonalButton(
+                                    onClick = { RelatedPlaylist.shuffled(relatedSongs)?.let(onPlay) },
+                                    enabled = relatedSongs.size > 1,
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = contentColor.copy(alpha = 0.12f),
+                                        contentColor = contentColor
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(Icons.Default.Shuffle, null, Modifier.size(20.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Shuffle play")
+                                }
+                            }
+                        }
+                    }
+                    item(key = "related_title") {
                         Text(
                             "RECOMMENDATIONS",
                             style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp, fontWeight = FontWeight.Bold),
@@ -177,14 +261,14 @@ fun RelatedSheet(
                                 if (isSelectionMode) {
                                     onToggleSelection(index)
                                 } else {
-                                    onSongClick(song)
+                                    RelatedPlaylist.from(relatedSongs, index)?.let(onPlay)
                                 }
                             },
                             onLongClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onToggleSelection(index)
                             },
-                            onMoreClick = { onMoreClick(song) },
+                            onMoreClick = { RelatedPlaylist.from(relatedSongs, index)?.let(onMoreClick) },
                             dominantColors = dominantColors,
                             contentColor = contentColor,
                             secondaryContentColor = secondaryContentColor
@@ -192,6 +276,8 @@ fun RelatedSheet(
                     }
                 }
             }
+            // Outside the scrollable area, above the device navigation inset.
+            miniPlayer()
         }
     }
 }
@@ -280,7 +366,7 @@ private fun ModernRelatedListItem(
             IconButton(onClick = onMoreClick) {
                 Icon(
                     Icons.Default.MoreVert,
-                    contentDescription = "More",
+                    contentDescription = "More options for ${song.title}",
                     tint = secondaryContentColor.copy(alpha = 0.5f),
                     modifier = Modifier.size(18.dp)
                 )

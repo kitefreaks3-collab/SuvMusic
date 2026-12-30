@@ -16,6 +16,7 @@ import com.suvojeet.suvmusic.providers.lyrics.LyricsProviderType
 import com.suvojeet.suvmusic.core.data.local.dao.LyricsDao
 import com.suvojeet.suvmusic.core.data.local.entity.LyricsEntity
 import com.suvojeet.suvmusic.util.LyricsUtils
+import com.suvojeet.suvmusic.util.LyricBreaks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -138,6 +139,11 @@ class LyricsRepository @Inject constructor(
     }
 
     suspend fun getLyrics(song: Song, providerType: LyricsProviderType = LyricsProviderType.AUTO): Lyrics? = withContext(Dispatchers.IO) {
+        // Apply the same presentation fix to cached, imported and newly fetched provider data.
+        readLyrics(song, providerType)?.let(LyricBreaks::clean)
+    }
+
+    private suspend fun readLyrics(song: Song, providerType: LyricsProviderType): Lyrics? = withContext(Dispatchers.IO) {
         val cacheKey = getCacheKey(song.id, providerType)
 
         // Check in-memory cache first

@@ -43,6 +43,8 @@
 
     <!-- Package visibility for Android 11+ -->
     <queries>
+        <!-- Optional shortcut to the phone's installed Motorola audio controls. -->
+        <package android:name="com.motorola.dolby.dolbyui" />
         <!-- For YouTube deep links -->
         <intent>
             <action android:name="android.intent.action.VIEW" />

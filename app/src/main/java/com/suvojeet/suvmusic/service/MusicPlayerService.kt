@@ -7,7 +7,8 @@ import android.net.Uri
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import androidx.annotation.OptIn
-import androidx.media3.common.AudioAttributes
+import com.suvojeet.suvmusic.player.PhoneEffectSession
+import com.suvojeet.suvmusic.player.musicAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -176,7 +177,7 @@ class MusicPlayerService : MediaLibraryService() {
     private var audioSinkKickstartDone = false
     
     // Audio AR & Effects state
-    private var isSpatialAudioActive = false
+    private val phoneSession by lazy { PhoneEffectSession(packageName) { sendBroadcast(it) } }
     private var isCurrentSongLiked = false
 
     private fun createNotificationChannel() {
@@ -301,13 +302,7 @@ class MusicPlayerService : MediaLibraryService() {
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(dualStreamMediaSourceFactory)
             .setLoadControl(loadControl)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .setUsage(C.USAGE_MEDIA)
-                    .build(),
-                true // Handle audio focus by default
-            )
+            .setAudioAttributes(musicAttributes(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
@@ -315,62 +310,20 @@ class MusicPlayerService : MediaLibraryService() {
         player.apply {
             pauseAtEndOfMediaItems = false
             
-            // Apply initial settings asynchronously
-            serviceScope.launch {
-                try {
-                    val isOffloadEnabled = sessionManager.isAudioOffloadEnabled()
-                    val isSpatialAudioPreferred = sessionManager.isAudioArEnabled()
-                    val ignoreAudioFocus = sessionManager.isIgnoreAudioFocusDuringCallsEnabled()
-                    
-                    withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        if (isOffloadEnabled && !isSpatialAudioPreferred && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                            trackSelectionParameters = trackSelectionParameters.buildUpon()
-                                .setAudioOffloadPreferences(
-                                    androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
-                                        .setAudioOffloadMode(androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)
-                                        .setIsGaplessSupportRequired(false)
-                                        .build()
-                                )
-                                .build()
-                        }
-
-                        if (ignoreAudioFocus) {
-                            setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                                    .setUsage(C.USAGE_MEDIA)
-                                    .build(),
-                                false // Don't handle audio focus
-                            )
-                        }
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.e("MusicPlayerService", "Failed to apply initial settings", e)
-                }
-            }
-            
+            // The live settings collectors below also apply their initial
+            // snapshot. A separate startup job could override a newer mode.
             val transitionListener = object : androidx.media3.common.Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    phoneSession.update(spatialAudioProcessor.phoneEffects, audioSessionId)
+                }
+
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                     super.onMediaItemTransition(mediaItem, reason)
                     updateCustomLayout()
 
-                    // Re-apply per-track normalization gain on every song
-                    // change. The Spotify-style normalization caches a
-                    // measured RMS per song and we must update the
-                    // limiter's makeup gain when the track flips.
                     serviceScope.launch {
-                        val normEnabled = sessionManager.volumeNormalizationEnabledFlow.first()
-                        val boostEnabled = sessionManager.volumeBoostEnabledFlow.first()
-                        val boostAmount = sessionManager.volumeBoostAmountFlow.first()
-                        val gain = if (normEnabled) {
-                            loudnessAnalyzer.getCachedGainDbAwait(mediaItem?.mediaId)
-                        } else 0f
-                        spatialAudioProcessor.setLimiterConfig(
-                            boostEnabled = boostEnabled,
-                            boostAmount = boostAmount,
-                            normEnabled = normEnabled,
-                            normGainDb = gain,
-                        )
+                        val effects = sessionManager.playbackEffectsFlow.first()
+                        if (!effects.phone) updateLimiter(effects, mediaItem?.mediaId)
                     }
 
                     // Drive the loudness analyzer from the player listener
@@ -658,71 +611,39 @@ class MusicPlayerService : MediaLibraryService() {
         
         serviceScope.launch {
             kotlinx.coroutines.flow.combine(
-                sessionManager.volumeNormalizationEnabledFlow,
-                sessionManager.volumeBoostEnabledFlow,
-                sessionManager.volumeBoostAmountFlow,
-                sessionManager.audioArEnabledFlow,
-                sessionManager.audioOffloadEnabledFlow,
-            ) { norm, boost, amount, ar, offload ->
-                AudioEffectsState(
-                    normEnabled = norm,
-                    boostEnabled = boost,
-                    boostAmount = amount,
-                    audioArEnabled = ar,
-                    offloadAllowed = offload,
-                )
-            }.collect { state ->
-                 isSpatialAudioActive = state.audioArEnabled
-                 spatialAudioProcessor.setSpatialEnabled(state.audioArEnabled)
+                sessionManager.playbackEffectsFlow,
+                spatialAudioProcessor.karaokeActive
+            ) { effects, karaoke -> effects to effects.canOffload(karaoke) }
+                .collect { (effects, offload) ->
+                    if (spatialAudioProcessor.phoneEffects != effects.phone) {
+                        spatialAudioProcessor.phoneEffects = effects.phone
+                        val pitch = spatialAudioProcessor.media3Pitch
+                        if (player.playbackParameters.pitch != pitch) {
+                            player.playbackParameters = androidx.media3.common.PlaybackParameters(
+                                player.playbackParameters.speed, pitch
+                            )
+                        }
+                    }
+                    phoneSession.update(effects.phone, player.audioSessionId)
+                    spatialAudioProcessor.setSpatialEnabled(effects.spatial)
 
-                 // Look up the per-track gain offset for the current song.
-                 // Falls back to 0 dB when there is no measurement, in which
-                 // case the limiter applies its mild +3 dB baseline boost.
-                 val currentSongId = (mediaLibrarySession?.player as? ExoPlayer)
-                     ?.currentMediaItem?.mediaId
-                 val normGainDb = if (state.normEnabled) {
-                     loudnessAnalyzer.getCachedGainDbAwait(currentSongId)
-                 } else 0f
-
-                 spatialAudioProcessor.setLimiterConfig(
-                     boostEnabled = state.boostEnabled,
-                     boostAmount = state.boostAmount,
-                     normEnabled = state.normEnabled,
-                     normGainDb = normGainDb,
-                 )
-
-                 // Audio Offload — honour the user's "Audio Offload"
-                 // setting. Offload bypasses our software processors, so we
-                 // can only request it when the user opted in AND no
-                 // software effect is active. Previously we always tried to
-                 // enable offload regardless of the user's preference,
-                 // which silently overrode the toggle in Settings.
-                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                     val player = mediaLibrarySession?.player as? ExoPlayer
-                     if (player != null) {
-                         val isAnyEffectActive = state.audioArEnabled || state.boostEnabled || state.normEnabled
-                         val shouldOffload = state.offloadAllowed && !isAnyEffectActive
-                         val offloadMode = if (shouldOffload) {
-                             androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
-                         } else {
-                             androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
-                         }
-
-                         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                             .setAudioOffloadPreferences(
-                                 androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
-                                     .setAudioOffloadMode(offloadMode)
-                                     // Gapless playback is incompatible with offload on most
-                                     // devices, but the user expects gapless when they enable
-                                     // it; let ExoPlayer fall back to non-offload for those
-                                     // tracks.
-                                     .setIsGaplessSupportRequired(false)
-                                     .build()
-                             )
-                             .build()
-                     }
-                 }
-            }
+                    // Keep phone processing and Sing on the standard Android mixer.
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        val mode = if (offload) {
+                            androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+                        } else {
+                            androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+                        }
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setAudioOffloadPreferences(
+                                androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                                    .setAudioOffloadMode(mode)
+                                    .setIsGaplessSupportRequired(false)
+                                    .build()
+                            ).build()
+                    }
+                    updateLimiter(effects, player.currentMediaItem?.mediaId)
+                }
         }
 
         // Spatial strength → SpatialAudioProcessor crossfeed + spatial sweep.
@@ -766,14 +687,7 @@ class MusicPlayerService : MediaLibraryService() {
 
         serviceScope.launch {
             sessionManager.ignoreAudioFocusDuringCallsFlow.collect { ignoreFocus ->
-                val player = mediaLibrarySession?.player as? ExoPlayer ?: return@collect
-                player.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                        .setUsage(C.USAGE_MEDIA)
-                        .build(),
-                    !ignoreFocus
-                )
+                player.setAudioAttributes(musicAttributes(), !ignoreFocus)
             }
         }
         
@@ -1771,6 +1685,7 @@ class MusicPlayerService : MediaLibraryService() {
     override fun onDestroy() {
         callPlaybackGuard.stop()
         serviceScope.cancel()
+        phoneSession.close()
         sponsorBlockJob?.cancel()
         try {
             unregisterReceiver(volumeReceiver)
@@ -1874,14 +1789,18 @@ class MusicPlayerService : MediaLibraryService() {
         return builder.build()
     }
 
-    private data class AudioEffectsState(
-        val normEnabled: Boolean,
-        val boostEnabled: Boolean,
-        val boostAmount: Int,
-        val audioArEnabled: Boolean,
-        val offloadAllowed: Boolean,
-    )
-    
+    private suspend fun updateLimiter(effects: SessionManager.PlaybackEffects, songId: String?) {
+        val gain = if (effects.normalize) loudnessAnalyzer.getCachedGainDbAwait(songId) else 0f
+        if (effects.phone != spatialAudioProcessor.phoneEffects) return
+        if (effects.normalize && mediaLibrarySession?.player?.currentMediaItem?.mediaId != songId) return
+        spatialAudioProcessor.setLimiterConfig(
+            boostEnabled = effects.boost,
+            boostAmount = effects.boostAmount,
+            normEnabled = effects.normalize,
+            normGainDb = gain
+        )
+    }
+
     private fun setupSleepTimerNotification() {
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         val channelId = "sleep_timer_channel"

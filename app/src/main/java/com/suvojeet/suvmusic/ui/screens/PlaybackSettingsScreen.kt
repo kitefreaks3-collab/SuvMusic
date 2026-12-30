@@ -49,6 +49,7 @@ fun PlaybackSettingsScreen(
     onBack: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val phone by viewModel.phoneEffects.collectAsStateWithLifecycle(initialValue = viewModel.phoneEffectsDefault)
     var showWifiAudioQualitySheet by remember { mutableStateOf(false) }
     var showMobileAudioQualitySheet by remember { mutableStateOf(false) }
     var showVideoQualitySheet by remember { mutableStateOf(false) }
@@ -308,6 +309,14 @@ fun PlaybackSettingsScreen(
                 Spacer(modifier = Modifier.height(24.dp))
             }
 
+            item {
+                PlaybackSectionTitle("Sound processing")
+                com.suvojeet.suvmusic.studio.PhoneAudioCard(
+                    phone, viewModel::setPhoneEffects, Modifier.padding(horizontal = 16.dp)
+                )
+                Spacer(Modifier.height(24.dp))
+            }
+
             // Volume Controls
             item {
                 PlaybackSectionTitle("Volume")
@@ -322,15 +331,17 @@ fun PlaybackSettingsScreen(
 
                     HorizontalDivider()
 
-                    SettingsSwitchRow(
-                        icon = Icons.Default.Equalizer,
-                        title = "Volume Normalization",
-                        subtitle = "Evens out loud and quiet tracks so every song plays at a similar volume. Off by default.",
-                        checked = uiState.volumeNormalizationEnabled,
-                        onCheckedChange = { viewModel.setVolumeNormalizationEnabled(it) }
-                    )
+                    if (!phone) {
+                        SettingsSwitchRow(
+                            icon = Icons.Default.Equalizer,
+                            title = "Volume Normalization",
+                            subtitle = "Evens out loud and quiet tracks so every song plays at a similar volume. Off by default.",
+                            checked = uiState.volumeNormalizationEnabled,
+                            onCheckedChange = { viewModel.setVolumeNormalizationEnabled(it) }
+                        )
 
-                    HorizontalDivider()
+                        HorizontalDivider()
+                    }
 
                     SettingsSwitchRow(
                         icon = Icons.Default.MusicNote,
@@ -350,79 +361,18 @@ fun PlaybackSettingsScreen(
                         onCheckedChange = { viewModel.setAutoResumeAfterCall(it) }
                     )
 
-                    HorizontalDivider()
+                    if (!phone) {
+                        HorizontalDivider()
 
-                    SettingsSwitchRow(
-                        icon = Icons.Default.VolumeUp,
-                        title = "Volume Boost",
-                        subtitle = "Boost volume beyond 100%. Use with caution.",
-                        checked = uiState.volumeBoostEnabled,
-                        onCheckedChange = { viewModel.setVolumeBoostEnabled(it) }
-                    )
+                        SettingsSwitchRow(
+                            icon = Icons.Default.VolumeUp,
+                            title = "Volume Boost",
+                            subtitle = "Boost volume beyond 100%. Use with caution.",
+                            checked = uiState.volumeBoostEnabled,
+                            onCheckedChange = { viewModel.setVolumeBoostEnabled(it) }
+                        )
 
-                    if (uiState.volumeBoostEnabled) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Boost Amount",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.weight(1f))
-                                Text(
-                                    text = "+${(uiState.volumeBoostAmount * 0.15).toInt()} dB",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            
-                            Slider(
-                                value = uiState.volumeBoostAmount.toFloat(),
-                                onValueChange = { viewModel.setVolumeBoostAmount(it.toInt()) },
-                                valueRange = 0f..100f,
-                                steps = 19
-                            )
-                        }
-                    }
-
-                    HorizontalDivider()
-
-                    SettingsSwitchRow(
-                        icon = Icons.Default.HighQuality,
-                        title = "Audio Offload",
-                        subtitle = "Use specialized audio hardware for playback. Saves battery.",
-                        checked = uiState.audioOffloadEnabled,
-                        onCheckedChange = { viewModel.setAudioOffloadEnabled(it) }
-                    )
-
-                    HorizontalDivider()
-
-                    SettingsSwitchRow(
-                        icon = Icons.Default.Language,
-                        title = "Spatial Audio (Audio AR)",
-                        subtitle = "Rotate soundstage based on device rotation. Needs headphones.",
-                        checked = uiState.audioArEnabled,
-                        onCheckedChange = { viewModel.setAudioArEnabled(it) }
-                    )
-
-                    if (uiState.audioArEnabled) {
-                        Column(modifier = Modifier.padding(bottom = 8.dp)) {
-                            SettingsSwitchRow(
-                                icon = Icons.Default.Refresh,
-                                title = "Auto-Calibration",
-                                subtitle = "Automatically adjust center point if head is stable",
-                                checked = uiState.audioArAutoCalibrate,
-                                onCheckedChange = { viewModel.setAudioArAutoCalibrate(it) }
-                            )
-
+                        if (uiState.volumeBoostEnabled) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -433,71 +383,135 @@ fun PlaybackSettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Soundstage Depth (Sensitivity)",
+                                        text = "Boost Amount",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Spacer(modifier = Modifier.weight(1f))
                                     Text(
-                                        text = String.format("%.1fx", uiState.audioArSensitivity),
+                                        text = "+${(uiState.volumeBoostAmount * 0.15).toInt()} dB",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
-                                
-                                Slider(
-                                    value = uiState.audioArSensitivity,
-                                    onValueChange = { viewModel.setAudioArSensitivity(it) },
-                                    valueRange = 0.5f..2.5f,
-                                    steps = 19
-                                )
-                            }
 
-                            PlaybackNavigationItem(
-                                icon = Icons.Default.Refresh,
-                                title = "Recenter Audio",
-                                subtitle = "Set current direction as front",
-                                onClick = { viewModel.calibrateAudioAr() }
-                            )
-
-                            // Spatial intensity — separate from head-tracking
-                            // sensitivity. Drives the static azimuth sweep
-                            // and crossfeed strength applied by the
-                            // SpatialAudioProcessor, so users on speakers
-                            // or wired headphones (where head tracking
-                            // doesn't apply) still have a knob.
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp, vertical = 8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Spatial Intensity",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.weight(1f))
-                                    Text(
-                                        text = "${uiState.spatialAudioStrength}%",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
                                 Slider(
-                                    value = uiState.spatialAudioStrength.toFloat(),
-                                    onValueChange = { viewModel.setSpatialAudioStrength(it.toInt()) },
+                                    value = uiState.volumeBoostAmount.toFloat(),
+                                    onValueChange = { viewModel.setVolumeBoostAmount(it.toInt()) },
                                     valueRange = 0f..100f,
                                     steps = 19
                                 )
                             }
                         }
+
+                        HorizontalDivider()
+
+                        SettingsSwitchRow(
+                            icon = Icons.Default.HighQuality,
+                            title = "Audio Offload",
+                            subtitle = "Use specialized audio hardware for playback. Saves battery.",
+                            checked = uiState.audioOffloadEnabled,
+                            onCheckedChange = { viewModel.setAudioOffloadEnabled(it) }
+                        )
+
+                        HorizontalDivider()
+
+                        SettingsSwitchRow(
+                            icon = Icons.Default.Language,
+                            title = "Spatial Audio (Audio AR)",
+                            subtitle = "Rotate soundstage based on device rotation. Needs headphones.",
+                            checked = uiState.audioArEnabled,
+                            onCheckedChange = { viewModel.setAudioArEnabled(it) }
+                        )
+
+                        if (uiState.audioArEnabled) {
+                            Column(modifier = Modifier.padding(bottom = 8.dp)) {
+                                SettingsSwitchRow(
+                                    icon = Icons.Default.Refresh,
+                                    title = "Auto-Calibration",
+                                    subtitle = "Automatically adjust center point if head is stable",
+                                    checked = uiState.audioArAutoCalibrate,
+                                    onCheckedChange = { viewModel.setAudioArAutoCalibrate(it) }
+                                )
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Soundstage Depth (Sensitivity)",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        Text(
+                                            text = String.format("%.1fx", uiState.audioArSensitivity),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+
+                                    Slider(
+                                        value = uiState.audioArSensitivity,
+                                        onValueChange = { viewModel.setAudioArSensitivity(it) },
+                                        valueRange = 0.5f..2.5f,
+                                        steps = 19
+                                    )
+                                }
+
+                                PlaybackNavigationItem(
+                                    icon = Icons.Default.Refresh,
+                                    title = "Recenter Audio",
+                                    subtitle = "Set current direction as front",
+                                    onClick = { viewModel.calibrateAudioAr() }
+                                )
+
+                                // Spatial intensity — separate from head-tracking
+                                // sensitivity. Drives the static azimuth sweep
+                                // and crossfeed strength applied by the
+                                // SpatialAudioProcessor, so users on speakers
+                                // or wired headphones (where head tracking
+                                // doesn't apply) still have a knob.
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Spatial Intensity",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        Text(
+                                            text = "${uiState.spatialAudioStrength}%",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Slider(
+                                        value = uiState.spatialAudioStrength.toFloat(),
+                                        onValueChange = { viewModel.setSpatialAudioStrength(it.toInt()) },
+                                        valueRange = 0f..100f,
+                                        steps = 19
+                                    )
+                                }
+                            }
+                        }
                     }
+
                 }
                 Spacer(modifier = Modifier.height(24.dp))
             }
@@ -1074,7 +1088,7 @@ private fun PlaybackNavigationItem(
 ) {
     ListItem(
         headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
-        supportingContent = subtitle?.let { { Text(it, maxLines = 1) } },
+        supportingContent = subtitle?.let { { Text(it) } },
         leadingContent = {
             Box(
                 modifier = Modifier

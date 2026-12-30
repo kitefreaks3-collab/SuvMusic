@@ -90,7 +90,7 @@ import com.suvojeet.suvmusic.ui.components.player.miniplayer.YTMusicMiniPlayer
  * needs to provide a slot for the expanded content.
  */
 
-private val MiniPlayerHeight = 64.dp
+internal val MiniPlayerHeight = 64.dp
 
 @Composable
 fun ExpandablePlayerSheet(
@@ -429,7 +429,7 @@ fun ExpandablePlayerSheet(
  * artwork, song title/artist, and play/next controls.
  */
 @Composable
-private fun CollapsedMiniPlayer(
+internal fun CollapsedMiniPlayer(
     song: Song,
     isPlaying: Boolean,
     isLoading: Boolean = false,

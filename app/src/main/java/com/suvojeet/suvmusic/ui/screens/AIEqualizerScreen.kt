@@ -70,6 +70,7 @@ fun AIEqualizerScreen(
     viewModel: SettingsViewModel = koinViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val phone by viewModel.phoneEffects.collectAsState(initial = viewModel.phoneEffectsDefault)
     val logs by aiService.logs.collectAsState()
     val isProcessing by aiService.isProcessing.collectAsState()
     val isABCompareActive by aiService.isABCompareActive.collectAsState()
@@ -144,6 +145,10 @@ fun AIEqualizerScreen(
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp)
         ) {
+            if (phone) {
+                com.suvojeet.suvmusic.studio.PhoneAudioCard(phone, viewModel::setPhoneEffects)
+                return@Column
+            }
             AutoModeToggleCard(
                 isEnabled = isAutoModeEnabled,
                 onToggle = { aiService.setAutoModeEnabled(it) }

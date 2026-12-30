@@ -216,6 +216,13 @@ private fun ChipIconButton(
     }
 }
 
+// Use the player's animated foreground over the existing artwork backdrop in both rows.
+internal fun Modifier.playerChipSurface(colors: DominantColors, enabled: Boolean = true): Modifier =
+    clip(CircleShape).background(colors.onBackground.copy(alpha = if (enabled) 0.08f else 0.04f))
+
+internal fun DominantColors.playerChipTint(enabled: Boolean = true): Color =
+    onBackground.copy(alpha = if (enabled) 0.9f else 0.3f)
+
 @Composable
 private fun BottomChip(
     label: String,
@@ -224,12 +231,10 @@ private fun BottomChip(
     dominantColors: DominantColors,
     enabled: Boolean = true
 ) {
-    val tint = if (enabled) dominantColors.onBackground.copy(alpha = 0.9f)
-    else dominantColors.onBackground.copy(alpha = 0.3f)
+    val tint = dominantColors.playerChipTint(enabled)
     Row(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(dominantColors.onBackground.copy(alpha = if (enabled) 0.08f else 0.04f))
+            .playerChipSurface(dominantColors, enabled)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,

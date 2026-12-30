@@ -19,8 +19,8 @@ android {
         applicationId = "com.suvojeet.suvmusic"
         minSdk = 26
         targetSdk = 37
-        versionCode = 48
-        versionName = "2.6.9.0"
+        versionCode = 54
+        versionName = "2.6.9.6-studio"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
@@ -70,7 +70,7 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
-            applicationIdSuffix = ".ayushdev"
+            applicationIdSuffix = ".studio.mini"
         }
         release {
             isMinifyEnabled = true
@@ -88,6 +88,28 @@ android {
         }
     }
     
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "2g"
+            // Robolectric's API 36 sandbox needs JDK access for shared-memory
+            // file descriptors. These options apply only to the test JVM.
+            it.jvmArgs(
+                "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                "--add-opens=java.base/java.util=ALL-UNNAMED",
+                "--add-opens=java.base/java.io=ALL-UNNAMED",
+                "--add-opens=java.base/java.net=ALL-UNNAMED",
+                "--add-opens=java.base/java.security=ALL-UNNAMED",
+                "--add-opens=java.base/java.text=ALL-UNNAMED",
+                "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
+                "--add-opens=java.desktop/java.awt.font=ALL-UNNAMED",
+                "--add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED"
+            )
+            it.testLogging.events("passed", "skipped", "failed")
+            it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+    }
+
     compileOptions {
         // Enable desugaring for Java 8+ APIs on older Android versions
         isCoreLibraryDesugaringEnabled = true
@@ -250,6 +272,8 @@ dependencies {
     
     // Gson
     implementation(libs.gson)
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation(libs.kotlinx.coroutines.play.services)
 
     // Material
     implementation(libs.google.material)
@@ -276,6 +300,9 @@ dependencies {
     
     // Testing
     testImplementation(libs.junit)
+    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
@@ -300,4 +327,12 @@ dependencies {
     // is :composeApp building the Android app directly; until then this
     // dep lets :app delegate one screen at a time to commonMain.
     implementation(project(":composeApp"))
+}
+
+// The existing debug workflow invokes assembleDebug. Gate the Studio artifact
+// on unit tests without making local incremental Android Studio builds slower.
+if (providers.environmentVariable("GITHUB_ACTIONS").orNull == "true") {
+    tasks.matching { it.name == "assembleDebug" }.configureEach {
+        dependsOn("testDebugUnitTest")
+    }
 }

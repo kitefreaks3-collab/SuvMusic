@@ -579,7 +579,6 @@ fun SuvMusicApp(
     val isFetchingLyrics by playerViewModel.isFetchingLyrics.collectAsStateWithLifecycle(initialValue = false)
     val relatedSongs by playerViewModel.relatedSongsState.collectAsStateWithLifecycle(initialValue = emptyList())
     val isFetchingRelated by playerViewModel.isFetchingRelated.collectAsStateWithLifecycle(initialValue = false)
-    val selectedRelatedIndices by playerViewModel.selectedRelatedIndices.collectAsStateWithLifecycle(initialValue = emptySet())
     val selectedLyricsProvider by playerViewModel.selectedLyricsProvider.collectAsStateWithLifecycle(initialValue = com.suvojeet.suvmusic.providers.lyrics.LyricsProviderType.AUTO)
 
     val artistCredits by playerViewModel.artistCredits.collectAsStateWithLifecycle(initialValue = emptyList<ArtistCreditInfo>())
@@ -1138,7 +1137,10 @@ fun SuvMusicApp(
                     isFetchingLyrics = isFetchingLyrics,
                     relatedSongs = relatedSongs,
                     isFetchingRelated = isFetchingRelated,
-                    selectedRelatedIndices = selectedRelatedIndices,
+                    miniPlayerStyle = miniPlayerStyle,
+                    miniPlayerAlpha = miniPlayerAlpha,
+                    miniPlayerGlassBlur = miniPlayerGlassBlur,
+                    artworkShape = artworkShape,
                     isLoggedIn = isLoggedIn,
                     isRadioMode = isRadioMode,
                     isLoadingMoreSongs = isLoadingMoreSongs,
@@ -1210,12 +1212,7 @@ fun SuvMusicApp(
                         onCollapse()
                         navController.navigate(Destination.ListenTogether)
                     },
-                    onPlayRelated = { song ->
-                        playerViewModel.startRadio(song, null)
-                    },
-                    onToggleRelatedSelection = { playerViewModel.toggleRelatedSelection(it) },
-                    onSelectAllRelated = { playerViewModel.selectAllRelated() },
-                    onClearRelatedSelection = { playerViewModel.clearRelatedSelection() },
+                    onPlayRelated = playerViewModel::playRelated,
                     onAddRelatedToQueue = { songs ->
                         songs.forEach { playerViewModel.addToQueue(it) }
                     },

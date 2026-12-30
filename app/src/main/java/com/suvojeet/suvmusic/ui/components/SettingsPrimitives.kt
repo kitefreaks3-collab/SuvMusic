@@ -111,7 +111,7 @@ fun SettingsSwitchRow(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     subtitle: String? = null,
-    subtitleMaxLines: Int = 1,
+    subtitleMaxLines: Int = Int.MAX_VALUE,
     enabled: Boolean = true,
     style: SettingsRowStyle = SettingsRowStyle.Boxed
 ) {
