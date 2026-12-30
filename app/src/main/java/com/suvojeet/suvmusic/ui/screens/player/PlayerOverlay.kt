@@ -28,3 +28,7 @@ sealed interface PlayerOverlay {
     data object ListenTogether : PlayerOverlay
     data object Equalizer : PlayerOverlay
 }
+
+/** The overflow menu floats above the same Related list, including on wide screens. */
+internal val PlayerOverlay.isBrowsingRelated: Boolean
+    get() = this is PlayerOverlay.Related || (this is PlayerOverlay.Actions && fromRelated)

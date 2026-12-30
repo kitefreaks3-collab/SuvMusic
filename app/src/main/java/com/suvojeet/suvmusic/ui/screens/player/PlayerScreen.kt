@@ -87,7 +87,10 @@ import com.suvojeet.suvmusic.ui.screens.player.styles.ClassicPlayerStyle
 import com.suvojeet.suvmusic.ui.screens.player.styles.LiquidGlassPlayerStyle
 
 import com.suvojeet.suvmusic.player.RelatedPlaylist
-import com.suvojeet.suvmusic.ui.screens.player.components.RelatedSheet
+import com.suvojeet.suvmusic.ui.screens.player.components.RelatedBrowser
+import com.suvojeet.suvmusic.ui.components.player.CollapsedMiniPlayer
+import com.suvojeet.suvmusic.ui.components.player.MiniPlayerHeight
+import com.suvojeet.suvmusic.core.model.MiniPlayerStyle
 import com.suvojeet.suvmusic.ui.components.SongActionsSheet
 import com.suvojeet.suvmusic.ui.components.SleepTimerSheet
 import com.suvojeet.suvmusic.ui.components.PlaybackSpeedSheet
@@ -108,7 +111,10 @@ data class PlayerScreenState(
     val isFetchingLyrics: Boolean = false,
     val relatedSongs: List<com.suvojeet.suvmusic.core.model.Song> = emptyList(),
     val isFetchingRelated: Boolean = false,
-    val selectedRelatedIndices: Set<Int> = emptySet(),
+    val miniPlayerStyle: MiniPlayerStyle = MiniPlayerStyle.YT_MUSIC,
+    val miniPlayerAlpha: Float = 0f,
+    val miniPlayerGlassBlur: Float = 50f,
+    val artworkShape: String = "ROUNDED_SQUARE",
     val isLoggedIn: Boolean = false,
     val sleepTimerOption: com.suvojeet.suvmusic.player.SleepTimerOption = com.suvojeet.suvmusic.player.SleepTimerOption.OFF,
     val sleepTimerRemainingMs: Long? = null,
@@ -150,9 +156,6 @@ data class PlayerScreenActions(
     val onShowAIEqualizer: () -> Unit,
     val onListenTogetherClick: () -> Unit,
     val onStartRadio: () -> Unit,
-    val onToggleRelatedSelection: (Int) -> Unit,
-    val onSelectAllRelated: () -> Unit,
-    val onClearRelatedSelection: () -> Unit,
     val onAddRelatedToQueue: (List<com.suvojeet.suvmusic.core.model.Song>) -> Unit,
     val onAddRelatedToPlaylist: (List<com.suvojeet.suvmusic.core.model.Song>) -> Unit,
     val onPlayRelated: (RelatedPlaylist) -> Unit,
@@ -352,9 +355,10 @@ fun PlayerScreen(
     }
 
     // Sync navigator with activeOverlay for adaptive layouts
-    LaunchedEffect(activeOverlay) {
+    val paneOverlay = if (activeOverlay.isBrowsingRelated) PlayerOverlay.Related else activeOverlay
+    LaunchedEffect(paneOverlay, isExpanded) {
         if (isExpanded) {
-            when (activeOverlay) {
+            when (paneOverlay) {
                 is PlayerOverlay.Queue, is PlayerOverlay.Lyrics, is PlayerOverlay.Related -> {
                     navigator.navigateTo(SupportingPaneScaffoldRole.Supporting)
                 }
@@ -383,6 +387,7 @@ fun PlayerScreen(
             when {
                 overlay is PlayerOverlay.Actions && overlay.fromQueue -> activeOverlay = PlayerOverlay.Queue
                 overlay is PlayerOverlay.Actions && overlay.fromRelated -> activeOverlay = PlayerOverlay.Related
+                overlay is PlayerOverlay.Related && !isExpanded -> actions.onBack()
                 else -> activeOverlay = PlayerOverlay.None
             }
         } else {
@@ -594,7 +599,7 @@ fun PlayerScreen(
                     supportingPane = {
                         AnimatedPane(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 24.dp)) {
                             AdaptiveSupportingContent(
-                                state = state, actions = actions, activeOverlay = activeOverlay,
+                                state = state, actions = actions, activeOverlay = paneOverlay,
                                 onOverlayChange = { activeOverlay = it }, dominantColors = dominantColors,
                                 playerViewModel = playerViewModel, playlistViewModel = playlistViewModel,
                                 upNextSongs = upNextSongs, selectedQueueIndices = selectedQueueIndices,
@@ -912,12 +917,32 @@ fun BoxScope.OverlaysContent(
 
         // Related View
         AnimatedVisibility(
-            visible = activeOverlay is PlayerOverlay.Related || (activeOverlay is PlayerOverlay.Actions && activeOverlay.fromRelated),
+            visible = activeOverlay.isBrowsingRelated,
             enter = slideInVertically { it },
             exit = slideOutVertically { it }
         ) {
-            RelatedPane(state, actions, onOverlayChange, dominantColors, isAppInDarkTheme) {
-                if (currentOverlay is PlayerOverlay.Related) onOverlayChange(PlayerOverlay.None)
+            RelatedPane(
+                state, actions, onOverlayChange, dominantColors, isAppInDarkTheme,
+                miniPlayer = {
+                    if (song != null) {
+                        CollapsedMiniPlayer(
+                            song = song, isPlaying = state.playbackInfo.isPlaying,
+                            isLoading = state.playbackInfo.isLoading,
+                            dominantColors = dominantColors, progressProvider = progressProvider,
+                            onPlayPause = actions.onPlayPause, onNext = actions.onNext,
+                            onClose = {
+                                playerViewModel.collapsePlayer()
+                                playerViewModel.stop()
+                            },
+                            onTap = { onOverlayChange(PlayerOverlay.None) },
+                            userAlpha = state.miniPlayerAlpha, style = state.miniPlayerStyle,
+                            artworkShape = state.artworkShape, glassBlurAmount = state.miniPlayerGlassBlur,
+                            modifier = Modifier.fillMaxWidth().height(MiniPlayerHeight)
+                        )
+                    }
+                }
+            ) {
+                if (currentOverlay is PlayerOverlay.Related) actions.onBack()
             }
         }
     }
@@ -936,17 +961,14 @@ fun BoxScope.OverlaysContent(
     val menu = activeOverlay as? PlayerOverlay.Actions
     val menuSong = menu?.targetSong ?: song
     val related = menu?.related
-    fun startRelated(playlist: RelatedPlaylist) {
-        actions.onPlayRelated(playlist)
-        onOverlayChange(PlayerOverlay.None)
-    }
     if (menuSong != null) {
         SongActionsSheet(
             song = menuSong, isVisible = activeOverlay is PlayerOverlay.Actions,
             onStudio = { onOverlayChange(PlayerOverlay.Studio()) },
-            onPlayFromHere = related?.let { list -> { startRelated(list) } },
+            // SongActionsSheet dismisses to Related before dispatching the play action.
+            onPlayFromHere = related?.let { list -> { actions.onPlayRelated(list) } },
             onShuffleFromHere = related?.takeIf { it.songs.size > 1 }?.let { list ->
-                { startRelated(list.shuffledFromHere()) }
+                { actions.onPlayRelated(list.shuffledFromHere()) }
             },
             onDismiss = {
                 val overlay = currentOverlay
@@ -968,7 +990,6 @@ fun BoxScope.OverlaysContent(
             onStartRadio = {
                 if (related != null) {
                     playerViewModel.startRadio(related.song)
-                    onOverlayChange(PlayerOverlay.None)
                 } else actions.onStartRadio()
             },
             onListenTogether = { onOverlayChange(PlayerOverlay.None); actions.onListenTogetherClick() }, 
@@ -1079,33 +1100,19 @@ private fun RelatedPane(
     onOverlayChange: (PlayerOverlay) -> Unit,
     dominantColors: DominantColors,
     isDarkTheme: Boolean,
+    miniPlayer: @Composable () -> Unit = {},
     onClose: () -> Unit
 ) {
-    fun selection() = state.selectedRelatedIndices.sorted().mapNotNull { state.relatedSongs.getOrNull(it) }
-
-    RelatedSheet(
-        isVisible = true,
+    RelatedBrowser(
         relatedSongs = state.relatedSongs,
         isLoading = state.isFetchingRelated,
-        selectedIndices = state.selectedRelatedIndices,
-        onToggleSelection = actions.onToggleRelatedSelection,
-        onSelectAll = actions.onSelectAllRelated,
-        onClearSelection = actions.onClearRelatedSelection,
-        onAddSelectedToQueue = {
-            actions.onAddRelatedToQueue(selection())
-            actions.onClearRelatedSelection()
-        },
-        onAddSelectedToPlaylist = {
-            actions.onAddRelatedToPlaylist(selection())
-            actions.onClearRelatedSelection()
-        },
-        onPlay = {
-            actions.onPlayRelated(it)
-            onOverlayChange(PlayerOverlay.None)
-        },
+        onAddToQueue = actions.onAddRelatedToQueue,
+        onAddToPlaylist = actions.onAddRelatedToPlaylist,
+        onPlay = actions.onPlayRelated,
         onMoreClick = { onOverlayChange(PlayerOverlay.Actions(it.song, related = it)) },
         onClose = onClose,
         dominantColors = dominantColors,
-        isDarkTheme = isDarkTheme
+        isDarkTheme = isDarkTheme,
+        miniPlayer = miniPlayer
     )
 }

@@ -167,9 +167,6 @@ class PlayerViewModel @Inject constructor(
     private val _isFetchingRelated = MutableStateFlow(false)
     val isFetchingRelated: StateFlow<Boolean> = _isFetchingRelated.asStateFlow()
 
-    private val _selectedRelatedIndices = MutableStateFlow<Set<Int>>(emptySet())
-    val selectedRelatedIndices: StateFlow<Set<Int>> = _selectedRelatedIndices.asStateFlow()
-
     // UI Style Settings (Exposed as StateFlow to prevent flicker in PlayerScreen)
     val artworkShape: StateFlow<String> = sessionManager.artworkShapeFlow
         .stateIn(
@@ -436,7 +433,6 @@ class PlayerViewModel @Inject constructor(
                         _lyricsState.value = null
                         relatedFetch?.cancel()
                         _isFetchingRelated.value = false
-                        clearRelatedSelection()
                         _relatedSongsState.value = emptyList()
                         updateDiscordPresence()
                     }
@@ -455,7 +451,6 @@ class PlayerViewModel @Inject constructor(
     
     private fun fetchRelatedSongs(videoId: String) {
         relatedFetch?.cancel()
-        clearRelatedSelection()
         relatedFetch = viewModelScope.launch {
             _isFetchingRelated.value = true
             try {
@@ -589,7 +584,6 @@ class PlayerViewModel @Inject constructor(
             SnackbarUtil.showMessage("Only the host can change the queue")
             return
         }
-        clearRelatedSelection()
         clearQueueSelection()
         prepareNewQueue(playlist.song)
         musicPlayer.playRelated(playlist)
@@ -1672,28 +1666,5 @@ class PlayerViewModel @Inject constructor(
 
     fun toggleMultipleArtistsDialog(show: Boolean) {
         _showMultipleArtistsDialog.value = show
-    }
-
-    fun toggleRelatedSelection(index: Int) {
-        val current = _selectedRelatedIndices.value.toMutableSet()
-        if (current.contains(index)) {
-            current.remove(index)
-        } else {
-            current.add(index)
-        }
-        _selectedRelatedIndices.value = current
-    }
-
-    fun selectAllRelated() {
-        val allIndices = _relatedSongsState.value.indices.toSet()
-        _selectedRelatedIndices.value = if (_selectedRelatedIndices.value == allIndices) {
-            emptySet()
-        } else {
-            allIndices
-        }
-    }
-
-    fun clearRelatedSelection() {
-        _selectedRelatedIndices.value = emptySet()
     }
 }

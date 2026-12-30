@@ -1,12 +1,12 @@
 # SuvMusic Studio for Android
 
-SuvMusic Studio Glass 2.6.9.5 uses `com.suvojeet.suvmusic.studio.glass` for debug builds. It can coexist with the original and earlier Studio builds, including Studio Related. Debug signing keys can differ between CI runs. Keep the working installation. The separate app starts with its own settings, logins, history, downloads metadata and playlists. Grant music access to use shared device audio.
+SuvMusic Studio Mini 2.6.9.6 uses `com.suvojeet.suvmusic.studio.mini` for debug builds. It can coexist with the original and earlier Studio builds, including Studio Glass. Debug signing keys can differ between CI runs. Keep the working installation. The separate app starts with its own settings, logins, history, downloads metadata and playlists. Grant music access to use shared device audio.
 
 Open the full player while a song is loaded. Choose **AI Mix**, **Blend**, **Sing**, **Moments** (labelled **Notes** on compact screens) or **Sound** directly on the player. All five shortcuts use the same translucent buttons as **Related** and **Sleep**. Their colours follow the player as the artwork changes. The **Music Studio** menu entry is still available. Playback controls remain on screen.
 
 ## Related
 
-In the full player, open **Related**. Tap **Play all** to start at the top, or tap a song or its **⋮ → Play from here** action to start there. Earlier tracks remain available through Previous. The player takes a snapshot of this list for the queue. As tracks change, the Related panel can load fresh recommendations while **Your queue** keeps the original order.
+In the full player, open **Related**. Tap **Play all** to start at the top, or tap a song or its **⋮ → Play from here** action to start there. Earlier tracks remain available through Previous. The list and scroll position stay in place as songs change. On phones the mini-player sits below the list. Pause or skip there, or tap the title or artwork to open the full player. To see new recommendations for the current song, open **Related** again. Back or the down arrow leaves the list with playback minimized.
 
 - **Shuffle play** mixes all the displayed tracks once. **⋮ → Shuffle from here** plays the chosen song first, then mixes all the others. Your queue shows the resulting order.
 - A new Related playlist turns off radio, queue autoplay, player shuffle and repeat-one. Repeat-all is respected. You can enable autoplay or reshuffle with the player controls afterwards.
