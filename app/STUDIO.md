@@ -1,8 +1,8 @@
 # SuvMusic Studio for Android
 
-SuvMusic Studio Related 2.6.9.4 uses `com.suvojeet.suvmusic.studio.related` for debug builds. It can coexist with the original and earlier Studio, Studio Audio and Studio Mix builds. Debug signing keys can differ between CI runs. Keep the working installation. The separate app starts with its own settings, logins, history, downloads metadata and playlists. Grant music access to use shared device audio.
+SuvMusic Studio Glass 2.6.9.5 uses `com.suvojeet.suvmusic.studio.glass` for debug builds. It can coexist with the original and earlier Studio builds, including Studio Related. Debug signing keys can differ between CI runs. Keep the working installation. The separate app starts with its own settings, logins, history, downloads metadata and playlists. Grant music access to use shared device audio.
 
-Open the full player while a song is loaded. Choose **AI Mix**, **Blend**, **Sing**, **Moments** (labelled **Notes** on compact screens) or **Sound** directly on the player. The **Music Studio** menu entry is still available. Playback controls remain on screen.
+Open the full player while a song is loaded. Choose **AI Mix**, **Blend**, **Sing**, **Moments** (labelled **Notes** on compact screens) or **Sound** directly on the player. All five shortcuts use the same translucent buttons as **Related** and **Sleep**. Their colours follow the player as the artwork changes. The **Music Studio** menu entry is still available. Playback controls remain on screen.
 
 ## Related
 

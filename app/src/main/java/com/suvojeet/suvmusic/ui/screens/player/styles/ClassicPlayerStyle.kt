@@ -254,7 +254,7 @@ private fun ClassicPortraitContent(
                 onSwitchAudioSource = actions.onSwitchAudioSource
             )
             if (song != null && !isFullScreen) {
-                com.suvojeet.suvmusic.studio.PlayerShortcuts(actions.onStudio)
+                com.suvojeet.suvmusic.studio.PlayerShortcuts(dominantColors, actions.onStudio)
             }
 
             Spacer(modifier = Modifier.height(if (isVeryShort) 4.dp else 8.dp))
@@ -339,7 +339,7 @@ private fun ClassicLandscapeContent(
                 onSwitchAudioSource = actions.onSwitchAudioSource
             )
             if (song != null && !isFullScreen) {
-                com.suvojeet.suvmusic.studio.PlayerShortcuts(actions.onStudio)
+                com.suvojeet.suvmusic.studio.PlayerShortcuts(dominantColors, actions.onStudio)
             }
             Spacer(modifier = Modifier.height(16.dp))
             
