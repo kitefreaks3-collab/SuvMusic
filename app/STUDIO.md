@@ -1,8 +1,16 @@
 # SuvMusic Studio for Android
 
-SuvMusic Studio Mix 2.6.9.3 uses `com.suvojeet.suvmusic.studio.mix` for debug builds. It can coexist with the original, the earlier `.ayushdev` build, Studio 2.6.9.0 and Studio Audio. App-private settings, logins, history, downloads metadata and playlists start separately. Shared device audio may be visible in both apps if permission is granted. Keep the working installation. Debug signing keys can differ between CI runs, so use the final artifact for testing.
+SuvMusic Studio Related 2.6.9.4 uses `com.suvojeet.suvmusic.studio.related` for debug builds. It can coexist with the original and earlier Studio, Studio Audio and Studio Mix builds. Debug signing keys can differ between CI runs. Keep the working installation. The separate app starts with its own settings, logins, history, downloads metadata and playlists. Grant music access to use shared device audio.
 
 Open the full player while a song is loaded. Choose **AI Mix**, **Blend**, **Sing**, **Moments** (labelled **Notes** on compact screens) or **Sound** directly on the player. The **Music Studio** menu entry is still available. Playback controls remain on screen.
+
+## Related
+
+In the full player, open **Related**. Tap **Play all** to start at the top, or tap a song or its **⋮ → Play from here** action to start there. Earlier tracks remain available through Previous. The player takes a snapshot of this list for the queue. As tracks change, the Related panel can load fresh recommendations while **Your queue** keeps the original order.
+
+- **Shuffle play** mixes all the displayed tracks once. **⋮ → Shuffle from here** plays the chosen song first, then mixes all the others. Your queue shows the resulting order.
+- A new Related playlist turns off radio, queue autoplay, player shuffle and repeat-one. Repeat-all is respected. You can enable autoplay or reshuffle with the player controls afterwards.
+- **⋮ → Start Radio** starts a station from that row. Long-press a track to select several for an existing playlist or queue.
 
 ## Mix
 

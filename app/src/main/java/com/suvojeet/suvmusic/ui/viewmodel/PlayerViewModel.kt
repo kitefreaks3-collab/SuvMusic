@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.suvojeet.suvmusic.data.SessionManager
+import com.suvojeet.suvmusic.player.RelatedPlaylist
 import com.suvojeet.suvmusic.core.model.DownloadState
 import com.suvojeet.suvmusic.core.model.OutputDevice
 import com.suvojeet.suvmusic.core.model.PlayerState
@@ -159,6 +160,7 @@ class PlayerViewModel @Inject constructor(
     )
     val enabledLyricsProviders: StateFlow<Map<LyricsProviderType, Boolean>> = _enabledLyricsProviders.asStateFlow()
 
+    private var relatedFetch: Job? = null
     private val _relatedSongsState = MutableStateFlow<List<Song>>(emptyList())
     val relatedSongsState: StateFlow<List<Song>> = _relatedSongsState.asStateFlow()
 
@@ -224,6 +226,8 @@ class PlayerViewModel @Inject constructor(
     val loadingQueueMix: StateFlow<QueueMix?> = _loadingQueueMix.asStateFlow()
 
     private var queueMixJob: kotlinx.coroutines.Job? = null
+    private var queueSeedJob: Job? = null
+    private var autoplayJob: Job? = null
     private var untunedUpcoming: List<Song>? = null
 
     private val _isLoadingMoreSongs = MutableStateFlow(false)
@@ -430,6 +434,9 @@ class PlayerViewModel @Inject constructor(
                         updateDiscordPresence()
                     } else {
                         _lyricsState.value = null
+                        relatedFetch?.cancel()
+                        _isFetchingRelated.value = false
+                        clearRelatedSelection()
                         _relatedSongsState.value = emptyList()
                         updateDiscordPresence()
                     }
@@ -447,7 +454,9 @@ class PlayerViewModel @Inject constructor(
     }
     
     private fun fetchRelatedSongs(videoId: String) {
-        viewModelScope.launch {
+        relatedFetch?.cancel()
+        clearRelatedSelection()
+        relatedFetch = viewModelScope.launch {
             _isFetchingRelated.value = true
             try {
                 val songs = if (playerState.value.currentSong?.source == SongSource.REMOTE) {
@@ -455,11 +464,15 @@ class PlayerViewModel @Inject constructor(
                 } else {
                     youTubeRepository.getRelatedSongs(videoId)
                 }
-                _relatedSongsState.value = songs
+                if (isActive && playerState.value.currentSong?.id == videoId) {
+                    _relatedSongsState.value = songs
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("PlayerViewModel", "Error fetching related songs", e)
             } finally {
-                _isFetchingRelated.value = false
+                if (isActive) _isFetchingRelated.value = false
             }
         }
     }
@@ -570,7 +583,19 @@ class PlayerViewModel @Inject constructor(
         }
     }
     
-    fun playSong(song: Song, queue: List<Song> = listOf(song), startIndex: Int = 0) {
+    /** Start only the displayed recommendations, including when there is just one. */
+    fun playRelated(playlist: RelatedPlaylist) {
+        if (listenTogetherManager.isInRoom && !listenTogetherManager.isHost) {
+            SnackbarUtil.showMessage("Only the host can change the queue")
+            return
+        }
+        clearRelatedSelection()
+        clearQueueSelection()
+        prepareNewQueue(playlist.song)
+        musicPlayer.playRelated(playlist)
+    }
+
+    private fun prepareNewQueue(song: Song) {
         if (fileOpenJob != null && fileOpenJob?.isCompleted != true) {
             fileOpenJob?.cancel()
             fileOpenJob = null
@@ -584,7 +609,10 @@ class PlayerViewModel @Inject constructor(
 
         // Notify recommendation engine of the new song context
         recommendationEngine.onSongPlayed(song)
+    }
 
+    fun playSong(song: Song, queue: List<Song> = listOf(song), startIndex: Int = 0) {
+        prepareNewQueue(song)
         musicPlayer.playSong(song, queue, startIndex)
 
         // When a single song is played standalone (i.e. NOT started from an album,
@@ -604,17 +632,19 @@ class PlayerViewModel @Inject constructor(
      * longer list in the meantime.
      */
     private fun autoGenerateQueueFor(seed: Song) {
-        viewModelScope.launch {
+        queueSeedJob = viewModelScope.launch {
             try {
                 val relatedSongs = smartQueueManager.buildRadioQueue(seedSong = seed)
                 val state = playerState.value
-                if (relatedSongs.isNotEmpty() &&
+                if (isActive && relatedSongs.isNotEmpty() &&
                     state.currentSong?.id == seed.id &&
                     state.queue.size <= 1
                 ) {
                     musicPlayer.replaceQueue(listOf(seed) + relatedSongs)
                     radioBaseSongId = smartQueueManager.lastSeedId ?: seed.id
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("PlayerViewModel", "Error auto-generating queue", e)
             }
@@ -741,6 +771,7 @@ class PlayerViewModel @Inject constructor(
                 val state = playerState.value
                 val history = state.queue.take(state.currentIndex.coerceAtLeast(0))
                 val songs = recommendationEngine.getQueueMix(seed, mix, history.mapTo(HashSet()) { it.id } + seed.id)
+                if (!isActive) return@launch
                 if (songs.isEmpty()) {
                     SnackbarUtil.showMessage("No ${mix.label} songs found for this track")
                 } else {
@@ -769,7 +800,16 @@ class PlayerViewModel @Inject constructor(
         musicPlayer.replaceQueue(history + current + upcoming.filter { it.id != current.id })
     }
 
+    // Results from a previous radio or AutoMix session must not overwrite a
+    // playlist the listener selected while a recommendation request was running.
+    private fun cancelRecommendations() {
+        queueSeedJob?.cancel()
+        autoplayJob?.cancel()
+        _isLoadingMoreSongs.value = false
+    }
+
     private fun resetQueueMix() {
+        cancelRecommendations()
         queueMixJob?.cancel()
         _loadingQueueMix.value = null
         _queueMix.value = QueueMix.ALL
@@ -938,7 +978,7 @@ class PlayerViewModel @Inject constructor(
      */
     fun startRadio(song: Song, initialQueue: List<Song>? = null) {
         resetQueueMix()
-        viewModelScope.launch {
+        queueSeedJob = viewModelScope.launch {
             _isRadioMode.value = true
             musicPlayer.updateRadioMode(true)
             radioBaseSongId = song.id
@@ -970,10 +1010,12 @@ class PlayerViewModel @Inject constructor(
                 )
                 
                 // Add recommendations to queue
-                if (radioSongs.isNotEmpty()) {
+                if (isActive && radioSongs.isNotEmpty()) {
                     musicPlayer.replaceQueue(listOf(song) + radioSongs)
                     radioBaseSongId = smartQueueManager.lastSeedId ?: song.id
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("PlayerViewModel", "Error starting radio", e)
             }
@@ -1021,7 +1063,7 @@ class PlayerViewModel @Inject constructor(
         val currentSong = state.currentSong ?: return
         
         _isLoadingMoreSongs.value = true
-        viewModelScope.launch {
+        autoplayJob = viewModelScope.launch {
             try {
                 val mix = _queueMix.value
                 val mixSongs = if (mix == QueueMix.ALL) {
@@ -1039,16 +1081,18 @@ class PlayerViewModel @Inject constructor(
                     )
                 }
                 
-                if (newSongs.isNotEmpty()) {
+                if (isActive && newSongs.isNotEmpty()) {
                     musicPlayer.addToQueue(newSongs)
                     radioBaseSongId = smartQueueManager.lastSeedId ?: currentSong.id
                 } else {
                     Log.w("PlayerViewModel", "SmartQueueManager could not find more songs")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("PlayerViewModel", "Error loading more autoplay songs", e)
             } finally {
-                _isLoadingMoreSongs.value = false
+                if (isActive) _isLoadingMoreSongs.value = false
             }
         }
     }
@@ -1061,6 +1105,7 @@ class PlayerViewModel @Inject constructor(
      * Stop radio mode and clear the endless queue behavior.
      */
     fun stopRadio() {
+        cancelRecommendations()
         _isRadioMode.value = false
         musicPlayer.updateRadioMode(false)
         radioBaseSongId = null

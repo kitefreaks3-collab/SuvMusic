@@ -86,6 +86,7 @@ import com.suvojeet.suvmusic.ui.screens.player.styles.YTMusicPlayerStyle
 import com.suvojeet.suvmusic.ui.screens.player.styles.ClassicPlayerStyle
 import com.suvojeet.suvmusic.ui.screens.player.styles.LiquidGlassPlayerStyle
 
+import com.suvojeet.suvmusic.player.RelatedPlaylist
 import com.suvojeet.suvmusic.ui.screens.player.components.RelatedSheet
 import com.suvojeet.suvmusic.ui.components.SongActionsSheet
 import com.suvojeet.suvmusic.ui.components.SleepTimerSheet
@@ -154,7 +155,7 @@ data class PlayerScreenActions(
     val onClearRelatedSelection: () -> Unit,
     val onAddRelatedToQueue: (List<com.suvojeet.suvmusic.core.model.Song>) -> Unit,
     val onAddRelatedToPlaylist: (List<com.suvojeet.suvmusic.core.model.Song>) -> Unit,
-    val onPlayRelated: (com.suvojeet.suvmusic.core.model.Song) -> Unit,
+    val onPlayRelated: (RelatedPlaylist) -> Unit,
     val onOpenSongInfo: (com.suvojeet.suvmusic.core.model.Song) -> Unit = {},
     val onClearQueue: () -> Unit = {},
     val onSwitchAudioSource: () -> Unit = {},
@@ -205,6 +206,7 @@ fun PlayerScreen(
                     onNext = { playerViewModel.listenTogetherManager.sendGuestSkip(next = true) },
                     onPrevious = { playerViewModel.listenTogetherManager.sendGuestSkip(next = false) },
                     onPlayFromQueue = { blockedMsg() },
+                    onPlayRelated = { blockedMsg() },
                     onShuffleToggle = blockedMsg,
                     onRepeatToggle = blockedMsg,
                     onToggleAutoplay = blockedMsg,
@@ -217,6 +219,7 @@ fun PlayerScreen(
                     onPrevious = blockedMsg,
                     onSeekTo = { _ -> blockedMsg() },
                     onPlayFromQueue = { blockedMsg() },
+                    onPlayRelated = { blockedMsg() },
                     onShuffleToggle = blockedMsg,
                     onRepeatToggle = blockedMsg,
                     onToggleAutoplay = blockedMsg,
@@ -763,14 +766,9 @@ fun AdaptiveSupportingContent(
             )
         }
         is PlayerOverlay.Related -> {
-            RelatedSheet(
-                isVisible = true, relatedSongs = state.relatedSongs, isLoading = state.isFetchingRelated, selectedIndices = state.selectedRelatedIndices,
-                onToggleSelection = actions.onToggleRelatedSelection, onSelectAll = actions.onSelectAllRelated, onClearSelection = actions.onClearRelatedSelection,
-                onAddSelectedToQueue = { val selected = state.selectedRelatedIndices.mapNotNull { if (it < state.relatedSongs.size) state.relatedSongs[it] else null }; actions.onAddRelatedToQueue(selected); actions.onClearRelatedSelection() },
-                onAddSelectedToPlaylist = { val selected = state.selectedRelatedIndices.mapNotNull { if (it < state.relatedSongs.size) state.relatedSongs[it] else null }; actions.onAddRelatedToPlaylist(selected); actions.onClearRelatedSelection() },
-                onSongClick = { actions.onPlayRelated(it); onOverlayChange(PlayerOverlay.None) }, onMoreClick = { onOverlayChange(PlayerOverlay.Actions(it, fromRelated = true)) },
-                onClose = { onOverlayChange(PlayerOverlay.None) }, dominantColors = dominantColors, isDarkTheme = isAppInDarkTheme
-            )
+            RelatedPane(state, actions, onOverlayChange, dominantColors, isAppInDarkTheme) {
+                onOverlayChange(PlayerOverlay.None)
+            }
         }
         else -> {
             // Default to play queue in supporting pane when no specific overlay (like Lyrics or Related) is selected
@@ -918,14 +916,9 @@ fun BoxScope.OverlaysContent(
             enter = slideInVertically { it },
             exit = slideOutVertically { it }
         ) {
-            RelatedSheet(
-                isVisible = true, relatedSongs = state.relatedSongs, isLoading = state.isFetchingRelated, selectedIndices = state.selectedRelatedIndices,
-                onToggleSelection = actions.onToggleRelatedSelection, onSelectAll = actions.onSelectAllRelated, onClearSelection = actions.onClearRelatedSelection,
-                onAddSelectedToQueue = { val selected = state.selectedRelatedIndices.mapNotNull { if (it < state.relatedSongs.size) state.relatedSongs[it] else null }; actions.onAddRelatedToQueue(selected); actions.onClearRelatedSelection() },
-                onAddSelectedToPlaylist = { val selected = state.selectedRelatedIndices.mapNotNull { if (it < state.relatedSongs.size) state.relatedSongs[it] else null }; actions.onAddRelatedToPlaylist(selected); actions.onClearRelatedSelection() },
-                onSongClick = { actions.onPlayRelated(it); onOverlayChange(PlayerOverlay.None) }, onMoreClick = { onOverlayChange(PlayerOverlay.Actions(it, fromRelated = true)) },
-                onClose = { if (currentOverlay is PlayerOverlay.Related) onOverlayChange(PlayerOverlay.None) }, dominantColors = dominantColors, isDarkTheme = isAppInDarkTheme
-            )
+            RelatedPane(state, actions, onOverlayChange, dominantColors, isAppInDarkTheme) {
+                if (currentOverlay is PlayerOverlay.Related) onOverlayChange(PlayerOverlay.None)
+            }
         }
     }
 
@@ -940,11 +933,21 @@ fun BoxScope.OverlaysContent(
     }
 
     // Other Sheets (Always modal/floating)
-    val menuSong = (activeOverlay as? PlayerOverlay.Actions)?.targetSong ?: song
+    val menu = activeOverlay as? PlayerOverlay.Actions
+    val menuSong = menu?.targetSong ?: song
+    val related = menu?.related
+    fun startRelated(playlist: RelatedPlaylist) {
+        actions.onPlayRelated(playlist)
+        onOverlayChange(PlayerOverlay.None)
+    }
     if (menuSong != null) {
         SongActionsSheet(
             song = menuSong, isVisible = activeOverlay is PlayerOverlay.Actions,
             onStudio = { onOverlayChange(PlayerOverlay.Studio()) },
+            onPlayFromHere = related?.let { list -> { startRelated(list) } },
+            onShuffleFromHere = related?.takeIf { it.songs.size > 1 }?.let { list ->
+                { startRelated(list.shuffledFromHere()) }
+            },
             onDismiss = {
                 val overlay = currentOverlay
                 if (overlay is PlayerOverlay.Actions) {
@@ -961,7 +964,13 @@ fun BoxScope.OverlaysContent(
             onDownload = { if (menuSong.id == song?.id) actions.onDownload() else com.suvojeet.suvmusic.service.DownloadService.startDownload(context, menuSong) },
             onDeleteDownload = { playerViewModel.deleteDownload(menuSong.id) }, onPlayNext = { playerViewModel.playNext(menuSong) }, onAddToQueue = { playerViewModel.addToQueue(menuSong) },
             onViewInfo = { onOverlayChange(PlayerOverlay.None); actions.onOpenSongInfo(menuSong) }, onAddToPlaylist = { onOverlayChange(PlayerOverlay.None); playlistViewModel.showAddToPlaylistSheet(menuSong) },
-            onSleepTimer = { onOverlayChange(PlayerOverlay.SleepTimer) }, onStartRadio = { actions.onStartRadio() },
+            onSleepTimer = { onOverlayChange(PlayerOverlay.SleepTimer) },
+            onStartRadio = {
+                if (related != null) {
+                    playerViewModel.startRadio(related.song)
+                    onOverlayChange(PlayerOverlay.None)
+                } else actions.onStartRadio()
+            },
             onListenTogether = { onOverlayChange(PlayerOverlay.None); actions.onListenTogetherClick() }, 
             onPlaybackSpeed = { onOverlayChange(PlayerOverlay.None); onOverlayChange(PlayerOverlay.PlaybackSpeed) }, onEqualizerClick = { onOverlayChange(PlayerOverlay.None); onOverlayChange(PlayerOverlay.Equalizer) },
             currentSpeed = playerState.playbackSpeed, isFromQueue = (activeOverlay as? PlayerOverlay.Actions)?.fromQueue ?: false, isCurrentlyPlaying = menuSong.id == song?.id,
@@ -1061,4 +1070,42 @@ private fun codecInfoLabel(codec: String?, bitrateKbps: Int?): String? {
         else -> codec.uppercase()
     }
     return if (bitrateKbps != null && bitrateKbps > 0) "$name · $bitrateKbps kbps" else name
+}
+
+@Composable
+private fun RelatedPane(
+    state: PlayerScreenState,
+    actions: PlayerScreenActions,
+    onOverlayChange: (PlayerOverlay) -> Unit,
+    dominantColors: DominantColors,
+    isDarkTheme: Boolean,
+    onClose: () -> Unit
+) {
+    fun selection() = state.selectedRelatedIndices.sorted().mapNotNull { state.relatedSongs.getOrNull(it) }
+
+    RelatedSheet(
+        isVisible = true,
+        relatedSongs = state.relatedSongs,
+        isLoading = state.isFetchingRelated,
+        selectedIndices = state.selectedRelatedIndices,
+        onToggleSelection = actions.onToggleRelatedSelection,
+        onSelectAll = actions.onSelectAllRelated,
+        onClearSelection = actions.onClearRelatedSelection,
+        onAddSelectedToQueue = {
+            actions.onAddRelatedToQueue(selection())
+            actions.onClearRelatedSelection()
+        },
+        onAddSelectedToPlaylist = {
+            actions.onAddRelatedToPlaylist(selection())
+            actions.onClearRelatedSelection()
+        },
+        onPlay = {
+            actions.onPlayRelated(it)
+            onOverlayChange(PlayerOverlay.None)
+        },
+        onMoreClick = { onOverlayChange(PlayerOverlay.Actions(it.song, related = it)) },
+        onClose = onClose,
+        dominantColors = dominantColors,
+        isDarkTheme = isDarkTheme
+    )
 }

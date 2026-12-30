@@ -1210,9 +1210,7 @@ fun SuvMusicApp(
                         onCollapse()
                         navController.navigate(Destination.ListenTogether)
                     },
-                    onPlayRelated = { song ->
-                        playerViewModel.startRadio(song, null)
-                    },
+                    onPlayRelated = playerViewModel::playRelated,
                     onToggleRelatedSelection = { playerViewModel.toggleRelatedSelection(it) },
                     onSelectAllRelated = { playerViewModel.selectAllRelated() },
                     onClearRelatedSelection = { playerViewModel.clearRelatedSelection() },

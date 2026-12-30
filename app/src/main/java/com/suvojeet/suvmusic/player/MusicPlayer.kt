@@ -857,7 +857,8 @@ class MusicPlayer @Inject constructor(
                 } else if ((state.isAutoplayEnabled || state.isRadioMode) && automixEnabled) {
                     // Autoplay/Radio: Queue ended but more songs should be loaded.
                     // Wait for the observer to add more songs, then play the next one.
-                    scope.launch {
+                    waitingForAutoplay?.cancel()
+                    waitingForAutoplay = scope.launch {
                         val originalSize = queueSize
                         // Tell the UI we're fetching more so radio doesn't look frozen
                         // while the observer loads the next batch.
@@ -2728,6 +2729,7 @@ class MusicPlayer @Inject constructor(
     }
 
     private var playJob: Job? = null
+    private var waitingForAutoplay: Job? = null
 
     // ─── Listen Together guest gating ────────────────────────────────────────
     // Every UI surface (home screen, mini player, queue, search…) funnels into
@@ -2781,11 +2783,24 @@ class MusicPlayer @Inject constructor(
     }
 
     fun playSong(song: Song, queue: List<Song> = listOf(song), startIndex: Int = 0, autoPlay: Boolean = true, forceLow: Boolean = false, isRecovery: Boolean = false, startPositionMs: Long = 0L) {
+        startPlayback(song, queue, startIndex, autoPlay, forceLow, isRecovery, startPositionMs)
+    }
+
+    fun playRelated(playlist: RelatedPlaylist) {
+        startPlayback(playlist.song, playlist.songs, playlist.startIndex, related = playlist)
+    }
+
+    private fun startPlayback(
+        song: Song, queue: List<Song>, startIndex: Int,
+        autoPlay: Boolean = true, forceLow: Boolean = false, isRecovery: Boolean = false,
+        startPositionMs: Long = 0L, related: RelatedPlaylist? = null
+    ) {
         // A guest without control may not change what the room is playing. (A
         // guest WITH control may: the track transition is broadcast to the room.)
         if (blockedForListenTogetherGuest()) return
 
-        // Cancel any pending play request
+        // An old end-of-radio waiter must not jump into the new playlist.
+        waitingForAutoplay?.cancel()
         playJob?.cancel()
         currentResolutionJob?.cancel()
 
@@ -2809,18 +2824,15 @@ class MusicPlayer @Inject constructor(
         // New queue → let HQ-fallback notices fire again for these songs.
         hqNoticeShown.evictAll()
 
+        if (related != null) _playerState.update(related::initialState)
         playJob = scope.launch {
-            _playerState.update {
-                it.copy(
-                    queue = queue,
-                    currentIndex = startIndex,
-                    currentSong = song,
-                    isLoading = true
-                )
+            if (related == null) {
+                _playerState.update {
+                    it.copy(queue = queue, currentIndex = startIndex, currentSong = song, isLoading = true)
+                }
             }
 
             try {
-                _playerState.update { it.copy(isLoading = true) }
 
                 // Optimization 1: Parallelize queue resolution.
                 // Building the list of MediaItems can be slow for large queues.
@@ -2840,6 +2852,13 @@ class MusicPlayer @Inject constructor(
                         crossfadeTriggered = false
                         if (controller.volume < 1f) controller.volume = 1f
 
+                        if (related != null) {
+                            // The queue is already in the exact order displayed in Up Next.
+                            controller.shuffleModeEnabled = false
+                            if (controller.repeatMode == Player.REPEAT_MODE_ONE) {
+                                controller.repeatMode = Player.REPEAT_MODE_OFF
+                            }
+                        }
                         controller.setMediaItems(mediaItems, startIndex, startPositionMs.coerceAtLeast(0L))
                         controller.prepare()
                         if (autoPlay) {
@@ -3147,7 +3166,8 @@ class MusicPlayer @Inject constructor(
                  // Infinite Autoplay/Radio: The ViewModel automatically loads more songs when nearing the end.
                  // Wait with retry loop for new songs to be added by the autoplay observer.
                  val originalQueueSize = queue.size
-                 scope.launch {
+                 waitingForAutoplay?.cancel()
+                 waitingForAutoplay = scope.launch {
                      // Retry up to 6 seconds (12 x 500ms) to allow autoplay to load songs
                      repeat(12) {
                          delay(500)
@@ -3425,9 +3445,11 @@ class MusicPlayer @Inject constructor(
      */
     fun addToQueue(songs: List<Song>) {
         if (songs.isEmpty()) return
+        val playback = playJob
 
         scope.launch {
             queueMutex.withLock {
+                if (playback !== playJob) return@withLock
                 val existingIds = _playerState.value.queue.map { it.id }.toSet()
 
                 // Final de-duplication check to prevent duplicates from concurrent calls
@@ -3435,6 +3457,7 @@ class MusicPlayer @Inject constructor(
                 if (filteredSongs.isEmpty()) return@withLock
 
                 val mediaItems = filteredSongs.map { createMediaItem(it, resolveStream = false) }
+                if (playback !== playJob) return@withLock
 
                 _playerState.update { state -> state.copy(queue = state.queue + filteredSongs) }
                 mediaController?.addMediaItems(mediaItems)
@@ -3535,7 +3558,9 @@ class MusicPlayer @Inject constructor(
         val currentMediaItem = controller.currentMediaItem ?: return
         val currentIndex = controller.currentMediaItemIndex
 
+        val playback = playJob
         scope.launch {
+            if (playback !== playJob) return@launch
             // Find the currently playing song in the new ordering.
             // indexOfFirst returns -1 when the user removed/filtered the current
             // track out of the queue. Previously this was coerced to 0, which

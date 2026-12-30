@@ -19,8 +19,8 @@ android {
         applicationId = "com.suvojeet.suvmusic"
         minSdk = 26
         targetSdk = 37
-        versionCode = 51
-        versionName = "2.6.9.3-studio"
+        versionCode = 52
+        versionName = "2.6.9.4-studio"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
@@ -70,7 +70,7 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
-            applicationIdSuffix = ".studio.mix"
+            applicationIdSuffix = ".studio.related"
         }
         release {
             isMinifyEnabled = true

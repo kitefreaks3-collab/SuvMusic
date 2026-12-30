@@ -1,5 +1,6 @@
 package com.suvojeet.suvmusic.ui.screens.player
 
+import com.suvojeet.suvmusic.player.RelatedPlaylist
 import com.suvojeet.suvmusic.studio.StudioShortcut
 import com.suvojeet.suvmusic.core.model.Song
 
@@ -14,7 +15,13 @@ sealed interface PlayerOverlay {
     data class Studio(val start: StudioShortcut = StudioShortcut.MIX) : PlayerOverlay
     data object Lyrics : PlayerOverlay
     data object Related : PlayerOverlay
-    data class Actions(val targetSong: Song? = null, val fromQueue: Boolean = false, val fromRelated: Boolean = false) : PlayerOverlay
+    data class Actions(
+        val targetSong: Song? = null,
+        val fromQueue: Boolean = false,
+        val related: RelatedPlaylist? = null
+    ) : PlayerOverlay {
+        val fromRelated: Boolean get() = related != null
+    }
     data object SleepTimer : PlayerOverlay
     data object OutputDevice : PlayerOverlay
     data object PlaybackSpeed : PlayerOverlay
